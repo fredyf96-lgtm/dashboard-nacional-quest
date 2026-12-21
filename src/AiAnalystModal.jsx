@@ -18,6 +18,7 @@ import {
   fmtDec,
   fmtInt,
   getDayMetadata,
+  getShortLeaderName,
 } from './data';
 
 const QUICK_PROMPTS = [
@@ -413,6 +414,10 @@ export default function AiAnalystModal({
 
   const prevYear = (Number(config.year) || 2026) - 1;
   const remainingDays = Math.max(0, daysCount - effectiveCutoffDay);
+  const scopedStores =
+    analytics.storesList && analytics.storesList.length > 0
+      ? analytics.storesList
+      : analytics.allStoresMetrics || [];
 
   useEffect(() => {
     if (isOpen && messages.length === 0) {
@@ -470,7 +475,55 @@ export default function AiAnalystModal({
   if (!isOpen) return null;
 
   // ==========================================================================
-  // SERIE DIARIA PARA NARRACIÓN HISTÓRICA (ZONA GLOBAL O TIENDA PUNTUAL)
+  // RESUMEN DE LÍDERES EN EL ALCANCE ACTUAL (PARA VISTA NACIONAL)
+  // ==========================================================================
+
+  const getLeaderSummaries = () => {
+    const map = {};
+    scopedStores.forEach((st) => {
+      const ld = st.leader || 'Sin Líder';
+      if (!map[ld]) {
+        map[ld] = {
+          leader: ld,
+          shortName: getShortLeaderName(ld),
+          storesCount: 0,
+          ppto: 0,
+          sales: 0,
+          salesLY: 0,
+          units: 0,
+          tickets: 0,
+          sensorTickets: 0,
+          sensorTraffic: 0,
+          impactNet: 0,
+        };
+      }
+      const b = map[ld];
+      b.storesCount += 1;
+      b.ppto += st.ppto || 0;
+      b.sales += st.sales || 0;
+      b.salesLY += st.salesLY || 0;
+      b.units += st.units || 0;
+      b.tickets += st.tickets || 0;
+      if ((st.traffic || 0) > 0) {
+        b.sensorTickets += st.tickets || 0;
+        b.sensorTraffic += st.traffic || 0;
+      }
+      b.impactNet += st.impactNet || 0;
+    });
+
+    return Object.values(map).map((b) => ({
+      ...b,
+      compliance: b.ppto > 0 ? (b.sales / b.ppto) * 100 : 0,
+      debt: b.sales - b.ppto,
+      apf: b.tickets > 0 ? b.units / b.tickets : 0,
+      ppf: b.tickets > 0 ? b.sales / b.tickets : 0,
+      conversion: b.sensorTraffic > 0 ? (b.sensorTickets / b.sensorTraffic) * 100 : null,
+      varYoY: b.salesLY > 0 ? ((b.sales - b.salesLY) / b.salesLY) * 100 : null,
+    }));
+  };
+
+  // ==========================================================================
+  // SERIE DIARIA PARA NARRACIÓN HISTÓRICA (NACIONAL / LÍDER / TIENDA)
   // ==========================================================================
 
   const getDailySeriesForStory = (storeId = null) => {
@@ -497,13 +550,14 @@ export default function AiAnalystModal({
     if (!Array.isArray(storeRows)) {
       return {
         label: st.name,
-        hasSensor: st.hasSensor,
+        hasSensor: st.hasSensor || st.traffic > 0,
         series: [],
         storeObj: st,
         missingRecords: true,
       };
     }
 
+    let anyTraffic = false;
     const built = Array.from({ length: daysCount }, (_, idx) => {
       const day = idx + 1;
       const meta = getDayMetadata(
@@ -528,8 +582,9 @@ export default function AiAnalystModal({
       const traffic = Number(r.traffic) || 0;
       const salesLY = Number(r.salesLY) || 0;
 
-      const sensorTickets = st.hasSensor && traffic > 0 ? tickets : 0;
-      const sensorTraffic = st.hasSensor && traffic > 0 ? traffic : 0;
+      if (traffic > 0) anyTraffic = true;
+      const sensorTickets = traffic > 0 ? tickets : 0;
+      const sensorTraffic = traffic > 0 ? traffic : 0;
 
       return {
         ...meta,
@@ -552,7 +607,7 @@ export default function AiAnalystModal({
 
     return {
       label: st.name,
-      hasSensor: st.hasSensor,
+      hasSensor: anyTraffic || st.hasSensor,
       series: built,
       storeObj: st,
     };
@@ -592,16 +647,16 @@ export default function AiAnalystModal({
   };
 
   const buildHistoriaPromptOrResult = (mode = 'ask', storeId = null) => {
-    if (mode === 'ask' && !storeId && analytics.storesList.length > 1) {
+    if (mode === 'ask' && !storeId && scopedStores.length > 1) {
       return {
         title: `Historia del Mes · ${activeMonthName} ${config.year}`,
         lines: [
           `¡De una! Te cuento la película completa de *${activeMonthName}*: cómo arrancamos, en qué días y por qué indicadores nos movimos, qué pasó con las activaciones y qué se nos viene en los días restantes.`,
-          `¿Quieres escuchar la historia de *toda la zona* o prefieres una *tienda puntual*?`,
+          `¿Quieres escuchar la historia de *${activeScopeLabel}* o prefieres una *tienda puntual*?`,
         ],
         actions: [
           {
-            label: `Historia de toda la zona (${activeScopeLabel})`,
+            label: `Historia completa (${activeScopeLabel})`,
             type: 'show_historia_global',
             tone: 'primary',
           },
@@ -618,15 +673,15 @@ export default function AiAnalystModal({
     }
 
     const effectiveStoreId =
-      storeId || (analytics.storesList.length === 1 ? analytics.storesList[0].id : null);
-    const { label, hasSensor, series, storeObj, missingRecords } =
+      storeId || (scopedStores.length === 1 ? scopedStores[0].id : null);
+    const { label, hasSensor, series, missingRecords } =
       getDailySeriesForStory(effectiveStoreId);
 
     if (missingRecords) {
       return {
         title: `Historia de ${label}`,
         lines: [
-          `Actualiza primero ` + '`src/App.jsx`' + ` para conectarme el detalle diario de cada tienda y poder narrarte día por día la historia de *${label}*.`,
+          `Actualiza primero ` + '`src/App.jsx`' + ` para conectarme el detalle diario de cada tienda y narrarte día por día la historia de *${label}*.`,
         ],
         onlyWhenLatest: false,
         copyable: false,
@@ -650,7 +705,7 @@ export default function AiAnalystModal({
     const totalMonthPpto = series.reduce((a, d) => a + (Number(d.ppto) || 0), 0);
     const overall = summarizeStoryDays(playedDays, hasSensor);
 
-    // 1. ARRANQUE (primeros 5 días o tramo inicial disponible)
+    // 1. ARRANQUE
     const startCut = lastSalesDay >= 5 ? 5 : lastSalesDay;
     const startDays = playedDays.filter((d) => d.day <= startCut);
     const startStats = summarizeStoryDays(startDays, hasSensor);
@@ -664,9 +719,13 @@ export default function AiAnalystModal({
         ? 'tuvimos un arranque parejo, peleando el presupuesto'
         : 'nos costó calentar motores en el arranque';
 
-    const startKpiTxt = hasSensor && startStats.sTraffic > 0
-      ? `Conv. *${fmtPct(startStats.conv, 1)}*, APF *${fmtDec(startStats.apf, 2)}* y PPF *${fmtCOP(startStats.ppf)}*`
-      : `APF *${fmtDec(startStats.apf, 2)}* y PPF *${fmtCOP(startStats.ppf)}*`;
+    const startKpiTxt =
+      hasSensor && startStats.sTraffic > 0
+        ? `Conv. *${fmtPct(startStats.conv, 1)}*, APF *${fmtDec(
+            startStats.apf,
+            2
+          )}* y PPF *${fmtCOP(startStats.ppf)}*`
+        : `APF *${fmtDec(startStats.apf, 2)}* y PPF *${fmtCOP(startStats.ppf)}*`;
 
     const startLine = `En los primeros *${startDays.length} días* (del 1 al ${startCut} de ${activeMonthName}) ${arranqueAdj}, cumpliendo al *${fmtPct(
       startStats.compliance,
@@ -675,7 +734,7 @@ export default function AiAnalystModal({
       startStats.debt >= 0 ? 'colchón' : 'deuda'
     } de *${fmtMillions(startStats.debt, 1, true)}*) y unos indicadores de ${startKpiTxt}.`;
 
-    // 2. BLOQUES CONTIGUOS DE ACTIVACIÓN VS BASE (TRAMOS DEL MES)
+    // 2. TRAMOS DE ACTIVACIÓN VS BASE
     const runs = [];
     playedDays.forEach((d) => {
       const evName = d.event || 'Día Regular';
@@ -701,7 +760,6 @@ export default function AiAnalystModal({
 
     const transitionLines = [];
     if (enrichedRuns.length >= 2) {
-      // Buscar el cambio más fuerte entre un tramo y el siguiente (especialmente activación <-> sin activación)
       let sharpestShift = null;
       for (let i = 1; i < enrichedRuns.length; i++) {
         const prev = enrichedRuns[i - 1];
@@ -756,7 +814,7 @@ export default function AiAnalystModal({
       }
     }
 
-    // 3. MEJOR DÍA, DÍA MÁS DURO Y QUIEBRE DE INDICADORES
+    // 3. MEJOR DÍA, GOLPE MÁS FUERTE Y CAMBIO DE KPIs
     const scoredDays = daysWithSales.filter((d) => d.ppto > 0);
     const bestDay =
       scoredDays.length > 0
@@ -788,13 +846,15 @@ export default function AiAnalystModal({
       if (worstDay.ppf > 0 && worstDay.ppf < config.targetPPF) {
         kpiGlitches.push(`el PPF se nos cayó a *${fmtCOP(worstDay.ppf)}*`);
       }
-      if (hasSensor && worstDay.sensorTraffic > 0 && worstDay.conversion < config.targetConversion) {
+      if (
+        hasSensor &&
+        worstDay.sensorTraffic > 0 &&
+        worstDay.conversion < config.targetConversion
+      ) {
         kpiGlitches.push(`la Conversión bajó al *${fmtPct(worstDay.conversion, 1)}*`);
       }
       const glitchTxt =
-        kpiGlitches.length > 0
-          ? ` —ese día ${kpiGlitches.join(' y ')}`
-          : '';
+        kpiGlitches.length > 0 ? ` —ese día ${kpiGlitches.join(' y ')}` : '';
       const yoyHitTxt =
         worstDay.salesLY > 0 && worstDay.sales < worstDay.salesLY
           ? `, llevándonos a decrecer *${fmtPct(
@@ -808,13 +868,18 @@ export default function AiAnalystModal({
         `Por otro lado, el golpe más fuerte fue el *${worstDay.shortLabel} (${worstDay.dayType} · ${worstDay.event})*, cerrando al *${fmtPct(
           worstDay.complianceDay,
           1
-        )}* con una deuda de *${fmtMillions(worstDay.debtDay, 1, true)}*${glitchTxt}${yoyHitTxt}.`
+        )}* con una deuda de *${fmtMillions(
+          worstDay.debtDay,
+          1,
+          true
+        )}*${glitchTxt}${yoyHitTxt}.`
       );
     }
 
-    // Comparación arranque vs tramo reciente (últimos 4-5 días con venta)
     if (lastSalesDay >= 8) {
-      const recentDays = playedDays.slice(-Math.min(5, Math.floor(playedDays.length / 2)));
+      const recentDays = playedDays.slice(
+        -Math.min(5, Math.floor(playedDays.length / 2))
+      );
       const recentStats = summarizeStoryDays(recentDays, hasSensor);
       const changes = [];
       const diffApf = recentStats.apf - startStats.apf;
@@ -823,15 +888,25 @@ export default function AiAnalystModal({
       if (Math.abs(diffApf) >= 0.08 && startStats.apf > 0) {
         changes.push(
           diffApf < 0
-            ? `el *APF* nos aflojó de *${fmtDec(startStats.apf, 2)}* a *${fmtDec(recentStats.apf, 2)}*`
-            : `logramos levantar el *APF* de *${fmtDec(startStats.apf, 2)}* a *${fmtDec(recentStats.apf, 2)}*`
+            ? `el *APF* nos aflojó de *${fmtDec(startStats.apf, 2)}* a *${fmtDec(
+                recentStats.apf,
+                2
+              )}*`
+            : `logramos levantar el *APF* de *${fmtDec(
+                startStats.apf,
+                2
+              )}* a *${fmtDec(recentStats.apf, 2)}*`
         );
       }
       if (Math.abs(diffPpf) >= 6000 && startStats.ppf > 0) {
         changes.push(
           diffPpf < 0
-            ? `el *PPF* nos bajó de *${fmtCOP(startStats.ppf)}* a *${fmtCOP(recentStats.ppf)}*`
-            : `subimos el *PPF* de *${fmtCOP(startStats.ppf)}* a *${fmtCOP(recentStats.ppf)}*`
+            ? `el *PPF* nos bajó de *${fmtCOP(startStats.ppf)}* a *${fmtCOP(
+                recentStats.ppf
+              )}*`
+            : `subimos el *PPF* de *${fmtCOP(startStats.ppf)}* a *${fmtCOP(
+                recentStats.ppf
+              )}*`
         );
       }
       if (changes.length > 0) {
@@ -843,7 +918,7 @@ export default function AiAnalystModal({
       }
     }
 
-    // 4. FOTO AL CORTE HOY (ÚLTIMO DÍA CON VENTA)
+    // 4. FOTO AL CORTE HOY
     const yoyGlobalTxt =
       overall.varYoY !== null
         ? ` y frente a ${prevYear} vamos en *${fmtPct(overall.varYoY, 1, true)}*`
@@ -858,7 +933,7 @@ export default function AiAnalystModal({
       overall.debt >= 0 ? 'colchón' : 'deuda'
     } de *${fmtMillions(overall.debt, 2, true)}*)${yoyGlobalTxt}.`;
 
-    // 5. LO QUE VIENE EN LOS SIGUIENTES DÍAS
+    // 5. LO QUE VIENE
     const upcomingDays = series.filter((d) => d.day > lastSalesDay);
     const upcomingLines = [];
 
@@ -890,7 +965,6 @@ export default function AiAnalystModal({
         )}* del presupuesto del mes (*${fmtMillions(upcomingPpto, 1)}*).`
       );
 
-      // Próximas activaciones agrupadas
       const upActRuns = [];
       upcomingDays.forEach((d) => {
         if (!d.hasActivation) return;
@@ -994,7 +1068,7 @@ export default function AiAnalystModal({
   };
 
   // ==========================================================================
-  // CÁLCULOS DE PROYECCIÓN POR % CUMPLIMIENTO Y RETO EN "X FACTURAS"
+  // PROYECCIÓN POR % CUMPLIMIENTO Y RETO EN "X FACTURAS"
   // ==========================================================================
 
   const getGlobalProjectionStats = () => {
@@ -1108,7 +1182,9 @@ export default function AiAnalystModal({
 
     const facturasMasUna = Math.max(1, Math.ceil(targetGap / ppaBase));
     const facturasMasUnaDia =
-      remainingDays > 0 ? Math.max(1, Math.ceil(facturasMasUna / remainingDays)) : facturasMasUna;
+      remainingDays > 0
+        ? Math.max(1, Math.ceil(facturasMasUna / remainingDays))
+        : facturasMasUna;
 
     const apfGoalStep =
       apf < config.targetAPF
@@ -1139,7 +1215,9 @@ export default function AiAnalystModal({
       )}*), si logran meter *1 prenda adicional* en las siguientes *${fmtInt(
         facturasMasUna
       )} facturas*${
-        remainingDays > 0 ? ` (unas *${fmtInt(facturasMasUnaDia)} por día* en los ${remainingDays} días que quedan)` : ''
+        remainingDays > 0
+          ? ` (unas *${fmtInt(facturasMasUnaDia)} por día* en los ${remainingDays} días que quedan)`
+          : ''
       }, borran la deuda completa.`,
       `• *Ruta APF gradual:* Subiendo el APF de *${fmtDec(apf, 2)}* a *${fmtDec(
         apfGoalStep,
@@ -1158,7 +1236,7 @@ export default function AiAnalystModal({
   };
 
   // ==========================================================================
-  // MOTOR INTERACTIVO DEL PLAN DE ACCIÓN 360° POR KPI
+  // PLAN DE ACCIÓN 360° POR KPI
   // ==========================================================================
 
   const getScopeKpiSnapshot = (storeId) => {
@@ -1171,7 +1249,7 @@ export default function AiAnalystModal({
           apf: st.apf,
           ppf: st.ppf,
           conv: st.conversion,
-          hasSensor: st.hasSensor,
+          hasSensor: st.hasSensor || st.traffic > 0,
         };
       }
     }
@@ -1262,7 +1340,11 @@ export default function AiAnalystModal({
           )}*) a otro nivel vendiendo prendas de mayor valor en *${snap.label}*.`
         : `Mira, con este plan vamos a asegurar que nadie salga con las manos vacías en *${
             snap.label
-          }*${snap.hasSensor ? ` (Conversión actual: *${fmtPct(snap.conv || 0, 1)}*)` : ''}.`;
+          }*${
+            snap.hasSensor
+              ? ` (Conversión actual: *${fmtPct(snap.conv || 0, 1)}*)`
+              : ''
+          }.`;
 
     const lines = [];
     if (stepIndex === 0) {
@@ -1393,7 +1475,7 @@ export default function AiAnalystModal({
   };
 
   // ==========================================================================
-  // VIAJE MINUTO 0 · MODELO SERVICE DE QUEST 360°
+  // VIAJE MINUTO 0 · MODELO SERVICE
   // ==========================================================================
 
   const buildServiceViajeMsg = () => ({
@@ -1438,21 +1520,29 @@ export default function AiAnalystModal({
   });
 
   // ==========================================================================
-  // VISTAS CONVERSACIONALES (GLOBAL VS TIENDA) + REPORTES EN VIVO
+  // SELECTOR INTELIGENTE DE TIENDA (OPTIMIZADO PARA 182 TIENDAS)
   // ==========================================================================
 
   const buildStorePickerMsg = (targetTopic, introText) => {
-    const sorted = [...analytics.allStoresMetrics].sort(
-      (a, b) => a.compliance - b.compliance
-    );
+    const withPptoOrSales = scopedStores.filter((s) => s.ppto > 0 || s.sales > 0);
+    const pool = withPptoOrSales.length > 0 ? withPptoOrSales : scopedStores;
+    const sorted = [...pool].sort((a, b) => a.debt - b.debt);
+    const isLarge = sorted.length > 14;
+    const shown = isLarge ? sorted.slice(0, 12) : sorted;
+
     return {
       title: 'Elige la tienda que quieres revisar',
       lines: [
         introText,
-        `▪ Las ordené de menor a mayor cumplimiento para que ubiques rápido dónde hay que apretar:`,
+        isLarge
+          ? `▪ Aquí tienes las *12 tiendas con mayor deuda* del filtro actual. Para consultar cualquiera de las *${scopedStores.length} tiendas*, selecciónala en la barra verde de arriba o escribe su código/nombre aquí abajo (ej. *Q129*, *Chipichape*, *Arauca*):`
+          : `▪ Las ordené priorizando las que tienen mayor deuda para que ubiques rápido dónde apretar:`,
       ],
-      actions: sorted.map((st) => ({
-        label: `${st.name} (${fmtPct(st.compliance, 0)})`,
+      actions: shown.map((st) => ({
+        label: `${st.id} · ${st.name.replace(/^[^-]+-\s*/, '').slice(0, 18)} (${fmtPct(
+          st.compliance,
+          0
+        )})`,
         type: 'store_topic_selected',
         storeId: st.id,
         targetTopic,
@@ -1464,7 +1554,7 @@ export default function AiAnalystModal({
   };
 
   const buildProyeccionPromptOrResult = (mode = 'ask', storeId = null) => {
-    if (mode === 'ask' && !storeId && analytics.storesList.length > 1) {
+    if (mode === 'ask' && !storeId && scopedStores.length > 1) {
       return {
         title: `Proyección de Cierre · ${activeMonthName} ${config.year}`,
         lines: [
@@ -1498,8 +1588,8 @@ export default function AiAnalystModal({
     const effectiveStore =
       storeId
         ? analytics.allStoresMetrics.find((s) => s.id === storeId)
-        : analytics.storesList.length === 1
-        ? analytics.storesList[0]
+        : scopedStores.length === 1
+        ? scopedStores[0]
         : null;
 
     if (effectiveStore) {
@@ -1520,6 +1610,7 @@ export default function AiAnalystModal({
       return {
         title: `Proyección de Cierre · ${effectiveStore.name}`,
         lines: [
+          `• Líder: *${getShortLeaderName(effectiveStore.leader)}* · Canal: *${effectiveStore.canal}*`,
           `• Presupuesto del mes: *${fmtMillions(
             effectiveStore.monthPptoStore,
             1
@@ -1559,7 +1650,7 @@ export default function AiAnalystModal({
             tone: 'primary',
           },
           {
-            label: `Historia del mes · ${effectiveStore.name}`,
+            label: `Historia del mes · ${effectiveStore.id}`,
             type: 'store_topic_selected',
             storeId: effectiveStore.id,
             targetTopic: 'historia',
@@ -1630,7 +1721,7 @@ export default function AiAnalystModal({
           tone: 'secondary',
         },
         {
-          label: 'Historia del mes (Global)',
+          label: 'Historia del mes',
           type: 'show_historia_global',
           tone: 'subtle',
         },
@@ -1643,8 +1734,8 @@ export default function AiAnalystModal({
   const buildChallengeMsg = (storeId = null) => {
     const st = storeId
       ? analytics.allStoresMetrics.find((s) => s.id === storeId)
-      : analytics.storesList.length === 1
-      ? analytics.storesList[0]
+      : scopedStores.length === 1
+      ? scopedStores[0]
       : null;
 
     if (st) {
@@ -1662,14 +1753,14 @@ export default function AiAnalystModal({
         }),
         actions: [
           {
-            label: `Plan 360° en APF (${st.name})`,
+            label: `Plan 360° en APF (${st.id})`,
             type: 'start_coach',
             kpi: 'apf',
             storeId: st.id,
             tone: 'primary',
           },
           {
-            label: `Plan 360° en PPF (${st.name})`,
+            label: `Plan 360° en PPF (${st.id})`,
             type: 'start_coach',
             kpi: 'ppf',
             storeId: st.id,
@@ -1727,7 +1818,7 @@ export default function AiAnalystModal({
   };
 
   const buildDiagnosticoPromptOrResult = (mode = 'ask', storeId = null) => {
-    if (mode === 'ask' && !storeId && analytics.storesList.length > 1) {
+    if (mode === 'ask' && !storeId && scopedStores.length > 1) {
       return {
         title: 'Diagnóstico Ejecutivo',
         lines: [
@@ -1735,7 +1826,7 @@ export default function AiAnalystModal({
         ],
         actions: [
           {
-            label: 'Ver global de la zona',
+            label: `Ver pulso (${activeScopeLabel})`,
             type: 'show_diagnostico_global',
             tone: 'primary',
           },
@@ -1801,7 +1892,7 @@ export default function AiAnalystModal({
           config.targetAPF,
           2
         )}) | PPF *${fmtCOP(analytics.cumPPF)}* (meta ${fmtCOP(config.targetPPF)}).`
-      : `• KPIs reales (FQ): APF *${fmtDec(analytics.cumAPF, 2)}* (meta ${fmtDec(
+      : `• KPIs reales: APF *${fmtDec(analytics.cumAPF, 2)}* (meta ${fmtDec(
           config.targetAPF,
           2
         )}) | PPF *${fmtCOP(analytics.cumPPF)}* (meta ${fmtCOP(
@@ -1847,6 +1938,7 @@ export default function AiAnalystModal({
 
   const buildStoreRadiografia = (st) => {
     const sp = getStoreProjectionStats(st);
+    const hasConv = st.conversion !== null && st.traffic > 0;
     const yoyTxt =
       st.salesLY > 0
         ? `• Frente a ${prevYear}: *${fmtPct(st.varSalesYoY, 1, true)}* (${fmtMillions(
@@ -1855,8 +1947,8 @@ export default function AiAnalystModal({
           )} vs ${fmtMillions(st.salesLY, 1)}).`
         : `• Frente a ${prevYear}: sin base ${prevYear} cargada.`;
 
-    const convTxt = st.hasSensor
-      ? `Conv. *${st.conversion !== null ? fmtPct(st.conversion, 1) : '0.0%'}* (meta ${fmtPct(
+    const convTxt = hasConv
+      ? `Conv. *${fmtPct(st.conversion, 1)}* (meta ${fmtPct(
           config.targetConversion,
           1
         )}) | `
@@ -1872,6 +1964,7 @@ export default function AiAnalystModal({
     return {
       title: `Radiografía · [${st.canal}] ${st.name}`,
       lines: [
+        `• Líder: *${getShortLeaderName(st.leader)}* · Cia ${st.cia || '1'}`,
         `• Venta (${dateRangeLabel}): *${fmtMillions(st.sales, 1)}* vs Ppto *${fmtMillions(
           st.ppto,
           1
@@ -1892,14 +1985,14 @@ export default function AiAnalystModal({
       ],
       actions: [
         {
-          label: `Historia del mes · ${st.name}`,
+          label: `Historia del mes · ${st.id}`,
           type: 'store_topic_selected',
           storeId: st.id,
           targetTopic: 'historia',
           tone: 'primary',
         },
         {
-          label: `Plan 360° para ${st.name}`,
+          label: `Plan 360° para ${st.id}`,
           type: 'open_plan_menu',
           storeId: st.id,
           tone: 'secondary',
@@ -1916,6 +2009,56 @@ export default function AiAnalystModal({
     };
   };
 
+  const buildLeaderSummaryMsg = (leaderObj) => {
+    const leaderStores = scopedStores
+      .filter((s) => s.leader === leaderObj.leader)
+      .sort((a, b) => a.debt - b.debt);
+    const worstStores = leaderStores.filter((s) => s.debt < 0).slice(0, 3);
+
+    return {
+      title: `Pulso del Líder · ${leaderObj.shortName} (${leaderObj.storesCount} tiendas)`,
+      lines: [
+        `• Venta (${dateRangeLabel}): *${fmtMillions(leaderObj.sales, 1)}* vs Ppto *${fmtMillions(
+          leaderObj.ppto,
+          1
+        )}* (*${fmtPct(leaderObj.compliance, 1)}* | ${
+          leaderObj.debt < 0 ? 'Deuda' : 'Colchón'
+        } *${fmtMillions(leaderObj.debt, 2, true)}*).`,
+        leaderObj.varYoY !== null
+          ? `• Frente a ${prevYear}: *${fmtPct(leaderObj.varYoY, 1, true)}*`
+          : `• Frente a ${prevYear}: sin base ${prevYear} cargada.`,
+        `• KPIs: ${
+          leaderObj.conversion !== null
+            ? `Conv. *${fmtPct(leaderObj.conversion, 1)}* | `
+            : ''
+        }APF *${fmtDec(leaderObj.apf, 2)}* | PPF *${fmtCOP(leaderObj.ppf)}*`,
+        ``,
+        `*Tiendas clave para apretar de ${leaderObj.shortName}:*`,
+        ...(worstStores.length > 0
+          ? worstStores.map(
+              (st) =>
+                `▼ *${st.name}*: *${fmtPct(st.compliance, 1)}* · Deuda *${fmtMillions(
+                  st.debt,
+                  1,
+                  true
+                )}*${
+                  st.topLosingLever ? ` · Apretar *${st.topLosingLever.name}*` : ''
+                }`
+            )
+          : [`✓ Todas sus tiendas están cumpliendo presupuesto.`]),
+      ],
+      actions: worstStores.map((st) => ({
+        label: `Revisar ${st.id}`,
+        type: 'store_topic_selected',
+        storeId: st.id,
+        targetTopic: 'store_hub',
+        tone: 'secondary',
+      })),
+      onlyWhenLatest: false,
+      copyable: true,
+    };
+  };
+
   const buildStoreHubMsg = (st) => {
     const focoTxt = st.topLosingLever
       ? `su mayor oportunidad hoy está en *${st.topLosingLever.name}*`
@@ -1923,7 +2066,7 @@ export default function AiAnalystModal({
     return {
       title: `Tienda seleccionada · ${st.name}`,
       lines: [
-        `Listo, ya tengo en pantalla a *${st.name}*: va al *${fmtPct(
+        `Listo, ya tengo en pantalla a *${st.name}* (${getShortLeaderName(st.leader)}): va al *${fmtPct(
           st.compliance,
           1
         )}* (${st.debt < 0 ? 'deuda' : 'colchón'} *${fmtMillions(
@@ -1968,13 +2111,13 @@ export default function AiAnalystModal({
 
   const buildVentaPerdidaMsg = () => {
     const convLine = analytics.hasTrafficScope
-      ? `• Conversión (Q): *${fmtPct(analytics.cumConversion, 1)}* vs meta ${fmtPct(
+      ? `• Conversión (con sensor): *${fmtPct(analytics.cumConversion, 1)}* vs meta ${fmtPct(
           config.targetConversion,
           1
         )} -> *${fmtMillions(analytics.impactConv, 2, true)}*`
-      : `• Conversión: *N/A* (vista FQ sin sensor de tráfico)`;
+      : `• Conversión: *N/A* (sin tráfico cargado en esta vista)`;
 
-    const topLossStores = [...analytics.storesList]
+    const topLossStores = [...scopedStores]
       .filter((st) => st.impactNet < -1)
       .sort((a, b) => a.impactNet - b.impactNet)
       .slice(0, 3);
@@ -2043,43 +2186,82 @@ export default function AiAnalystModal({
   };
 
   const buildRankingMsg = () => {
-    const withPpto = analytics.storesList.filter((st) => st.ppto > 0);
+    const leaders = getLeaderSummaries().filter((l) => l.ppto > 0);
+    const hasMultipleLeaders = leaders.length > 1;
+
+    const withPpto = scopedStores.filter((st) => st.ppto > 0);
     const best3 = [...withPpto].sort((a, b) => b.compliance - a.compliance).slice(0, 3);
     const bestIds = new Set(best3.map((s) => s.id));
     const worstPool =
       withPpto.length > 3 ? withPpto.filter((s) => !bestIds.has(s.id)) : withPpto;
-    const worst3 = [...worstPool].sort((a, b) => a.compliance - b.compliance).slice(0, 3);
+    const worst3 = [...worstPool].sort((a, b) => a.debt - b.debt).slice(0, 3);
+
+    const lines = [];
+    if (hasMultipleLeaders) {
+      const bestLeaders = [...leaders]
+        .sort((a, b) => b.compliance - a.compliance)
+        .slice(0, 3);
+      const worstLeaders = [...leaders]
+        .sort((a, b) => a.debt - b.debt)
+        .slice(0, 3);
+
+      lines.push(`*Top 3 Líderes (Mejor Cumplimiento):*`);
+      bestLeaders.forEach((l) => {
+        lines.push(
+          `▲ *${l.shortName}* (${l.storesCount} PDV): *${fmtPct(
+            l.compliance,
+            1
+          )}* · Venta ${fmtMillions(l.sales, 1)} (${fmtMillions(l.debt, 1, true)})`
+        );
+      });
+      lines.push(``);
+      lines.push(`*Top 3 Líderes con Mayor Deuda (Para Apretar):*`);
+      worstLeaders.forEach((l) => {
+        lines.push(
+          `▼ *${l.shortName}* (${l.storesCount} PDV): *${fmtPct(
+            l.compliance,
+            1
+          )}* · Deuda *${fmtMillions(l.debt, 1, true)}*`
+        );
+      });
+      lines.push(``);
+    }
+
+    lines.push(`*Top 3 Tiendas (Mejor Cumplimiento):*`);
+    if (best3.length > 0) {
+      best3.forEach((st) =>
+        lines.push(
+          `▲ *${st.name}*: *${fmtPct(st.compliance, 1)}* · Venta ${fmtMillions(
+            st.sales,
+            1
+          )} (${fmtMillions(st.debt, 1, true)})`
+        )
+      );
+    } else {
+      lines.push('• Sin datos de presupuesto en el rango.');
+    }
+
+    lines.push(``);
+    lines.push(`*Top 3 Tiendas con Mayor Deuda (Para Apretar Hoy):*`);
+    if (worst3.length > 0) {
+      worst3.forEach((st) =>
+        lines.push(
+          `▼ *${st.name}*: *${fmtPct(st.compliance, 1)}* · Deuda *${fmtMillions(
+            st.debt,
+            1,
+            true
+          )}*${st.topLosingLever ? ` · Apretar en: *${st.topLosingLever.name}*` : ''}`
+        )
+      );
+    } else {
+      lines.push('• Sin tiendas rezagadas.');
+    }
 
     return {
-      title: `Top 3 Mejores vs. Tiendas para Apretar (${dateRangeLabel})`,
-      lines: [
-        `*Top 3 Mejor Cumplimiento:*`,
-        ...(best3.length > 0
-          ? best3.map(
-              (st) =>
-                `▲ *${st.name}*: *${fmtPct(st.compliance, 1)}* · Venta ${fmtMillions(
-                  st.sales,
-                  1
-                )} (${fmtMillions(st.debt, 1, true)})`
-            )
-          : ['• Sin datos de presupuesto en el rango.']),
-        ``,
-        `*Top 3 Tiendas para Apretar Hoy (Menor Cumplimiento):*`,
-        ...(worst3.length > 0
-          ? worst3.map(
-              (st) =>
-                `▼ *${st.name}*: *${fmtPct(st.compliance, 1)}* · Deuda *${fmtMillions(
-                  st.debt,
-                  1,
-                  true
-                )}*${
-                  st.topLosingLever ? ` · Apretar en: *${st.topLosingLever.name}*` : ''
-                }`
-            )
-          : ['• Sin tiendas rezagadas.']),
-      ],
+      title: `Top 3 Mejores vs. Mayor Deuda (${dateRangeLabel})`,
+      lines,
       actions: worst3.map((st) => ({
-        label: `Historia · ${st.name}`,
+        label: `Historia · ${st.id}`,
         type: 'store_topic_selected',
         storeId: st.id,
         targetTopic: 'historia',
@@ -2103,7 +2285,7 @@ export default function AiAnalystModal({
       };
     }
 
-    const withLY = analytics.storesList.filter((st) => st.salesLY > 0);
+    const withLY = scopedStores.filter((st) => st.salesLY > 0);
     const topGrow = [...withLY]
       .filter((st) => st.varSalesYoY >= 0)
       .sort((a, b) => b.varSalesYoY - a.varSalesYoY)
@@ -2291,7 +2473,7 @@ export default function AiAnalystModal({
   };
 
   // ==========================================================================
-  // ORQUESTADOR DE MENSAJES Y ACCIONES DENTRO DEL CHAT
+  // ORQUESTADOR DE MENSAJES Y ACCIONES
   // ==========================================================================
 
   const pushExchange = (userText, aiMsg) => {
@@ -2498,15 +2680,32 @@ export default function AiAnalystModal({
 
     const q = normalizeQuery(clean);
 
-    // 1. Detectar tienda mencionada
+    // 1. Detectar tienda mencionada (en todo el país)
     const matchedStore = analytics.allStoresMetrics.find((st) => {
       const idNorm = normalizeQuery(st.id);
+      const idCompact = idNorm.replace(/0+(\d+)$/, '$1');
       const nameNorm = normalizeQuery(st.name);
       const tokens = nameNorm
         .split(/[\s-]+/)
-        .filter((t) => t.length >= 4 && !['bogota', 'plaza', 'outlet', 'centro'].includes(t));
+        .filter(
+          (t) =>
+            t.length >= 4 &&
+            ![
+              'bogota',
+              'cali',
+              'medellin',
+              'plaza',
+              'outlet',
+              'centro',
+              'unico',
+              'valle',
+              'cauca',
+              'norte',
+              'santander',
+            ].includes(t)
+        );
       return (
-        (idNorm.length >= 3 && q.includes(idNorm)) ||
+        (idNorm.length >= 3 && (q.includes(idNorm) || q.includes(idCompact))) ||
         (nameNorm.length >= 4 && q.includes(nameNorm)) ||
         tokens.some((tok) => q.includes(tok))
       );
@@ -2545,7 +2744,21 @@ export default function AiAnalystModal({
       return;
     }
 
-    // 2. Historia del mes
+    // 2. Detectar Líder mencionado (ej. "Tulia", "Anyela", "Yoryani", "Osorio", "Palechor")
+    const leaders = getLeaderSummaries();
+    const matchedLeader = leaders.find((ld) => {
+      const words = normalizeQuery(ld.leader)
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !['andres', 'almacenes'].includes(w));
+      return words.some((w) => q.includes(w));
+    });
+
+    if (matchedLeader) {
+      pushExchange(clean, buildLeaderSummaryMsg(matchedLeader));
+      return;
+    }
+
+    // 3. Historia del mes
     if (/(histor|pasado|que paso|cuento|pelicula|avance|lo que viene)/.test(q)) {
       pushExchange(
         clean,
@@ -2554,7 +2767,7 @@ export default function AiAnalystModal({
       return;
     }
 
-    // 3. Intenciones específicas de KPI coach
+    // 4. Intenciones específicas de KPI coach
     if (/(apf|unidades|mas prendas|complemento)/.test(q)) {
       const stId = selectedStoreId || null;
       setCoachSession({ kpi: 'apf', storeId: stId, stepIndex: 0, answers: [] });
@@ -2574,7 +2787,7 @@ export default function AiAnalystModal({
       return;
     }
 
-    // 4. Otras consultas analíticas
+    // 5. Otras consultas analíticas
     if (/(factura|reto|cuantas)/.test(q)) {
       pushExchange(clean, buildChallengeMsg(selectedStoreId || null));
       return;
@@ -2607,7 +2820,7 @@ export default function AiAnalystModal({
       pushExchange(clean, buildDiasSemanaMsg());
       return;
     }
-    if (/(top|mejor|peor|apretar|rank|critic)/.test(q)) {
+    if (/(top|mejor|peor|apretar|rank|critic|lider)/.test(q)) {
       pushExchange(clean, buildRankingMsg());
       return;
     }
@@ -2619,7 +2832,7 @@ export default function AiAnalystModal({
     pushExchange(clean, {
       title: '¿Por dónde quieres que arranquemos?',
       lines: [
-        `Dime qué quieres revisar de *${activeScopeLabel}* (${dateRangeLabel}) o elige una ruta rápida aquí abajo:`,
+        `Dime qué quieres revisar de *${activeScopeLabel}* (${dateRangeLabel}), escribe un código de tienda (ej. *Q039*, *FQ043*) o el apellido de un líder:`,
       ],
       actions: [
         {
@@ -2733,11 +2946,11 @@ export default function AiAnalystModal({
           </div>
         </div>
 
-        {/* SELECTOR RÁPIDO DE TIENDA */}
+        {/* SELECTOR RÁPIDO DE TIENDA (EN EL ALCANCE ACTUAL) */}
         <div className="px-4 py-2 bg-teal-50/70 border-b border-teal-200 flex flex-col sm:flex-row sm:items-center gap-2">
           <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase text-teal-950 shrink-0">
             <Store className="w-3.5 h-3.5 text-[#0D9488]" />
-            <span>Enfocar tienda:</span>
+            <span>Enfocar tienda ({scopedStores.length}):</span>
           </div>
           <div className="flex items-center gap-2 flex-1">
             <select
@@ -2745,8 +2958,8 @@ export default function AiAnalystModal({
               onChange={(e) => handleStoreDropdownChange(e.target.value)}
               className="flex-1 px-2.5 py-1.5 bg-white border border-teal-300 rounded-lg text-xs font-bold text-slate-950 focus:outline-none cursor-pointer"
             >
-              <option value="">Vista global ({activeScopeLabel}) · o elige una tienda...</option>
-              {analytics.allStoresMetrics.map((st) => (
+              <option value="">Vista actual ({activeScopeLabel}) · o elige una tienda...</option>
+              {scopedStores.map((st) => (
                 <option key={st.id} value={st.id}>
                   [{st.canal}] {st.name} · {fmtPct(st.compliance, 1)}
                   {st.topLosingLever ? ` · Apretar ${st.topLosingLever.name}` : ' · En meta'}
@@ -2759,7 +2972,7 @@ export default function AiAnalystModal({
                 onClick={() => setSelectedStoreId('')}
                 className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-teal-300 text-teal-950 text-[11px] font-extrabold shrink-0 cursor-pointer"
               >
-                Volver a global
+                Volver a vista
               </button>
             )}
           </div>
@@ -2883,7 +3096,7 @@ export default function AiAnalystModal({
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Escribe una tienda (ej. Arauca, Q155) o pregunta (ej. historia, APF, PPF, proyección)..."
+              placeholder="Escribe tienda (Q039, Arauca), líder (Tulia, Anyela) o pregunta (historia, APF, PPF)..."
               className="flex-1 px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-semibold text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
             />
             <button
