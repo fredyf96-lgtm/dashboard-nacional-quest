@@ -32,6 +32,10 @@ import {
   UserCheck,
   Folder,
   ShieldAlert,
+  Lock,
+  Unlock,
+  Users,
+  Search,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -50,10 +54,12 @@ import {
 } from 'recharts';
 import {
   STORAGE_KEY_PREFIX,
+  CLOSED_STORES_LEADER,
   MONTHS_CATALOG,
   CANAL_LABELS,
   STORES_CATALOG,
   getEffectiveStores,
+  getShortLeaderName,
   normalizeWhatsAppPhone,
   buildWhatsAppUrl,
   getDaysInMonth,
@@ -68,10 +74,15 @@ import {
   DAY_TYPE_SORT_ORDER,
   isActivationEvent,
   matchesEventFilter,
+  matchesCanalFilter,
+  inferCiaFromCanal,
+  normalizeStoreId,
   getDayMetadata,
   getMonthUniqueEvents,
   createEmptyStoreRecords,
   normalizeStoreRecords,
+  parseNationalPivotBudgetFromExcel,
+  parseTrafficReportFromExcel,
   parseBulkMatrixFromExcel,
   parseDailySalesReportFromExcel,
   fmtCOP,
@@ -82,7 +93,7 @@ import {
   fmtDec,
   fmtInt,
 } from './data';
-import { useCloudSync } from './useCloudSync';
+import { useCloudSync, FIRESTORE_COLLECTION } from './useCloudSync';
 import AiAnalystModal from './AiAnalystModal';
 import {
   useChartReplay,
@@ -96,6 +107,9 @@ const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /zona_fq_q_dashboard/{document=**} {
+      allow read, write: if true;
+    }
+    match /${FIRESTORE_COLLECTION}/{document=**} {
       allow read, write: if true;
     }
   }
@@ -259,11 +273,11 @@ function SortTh({
 
 function splitStoreAxisLabel(rawName) {
   const text = String(rawName || '').trim();
-  const match = text.match(/^(FQ\s*\d+|Q\s*\d+)\s*[-–]?\s*(.*)$/i);
+  const match = text.match(/^(QST\s*\d+|FQ\s*\d+|FT\s*\d+|Q\s*\d+)\s*[-–]?\s*(.*)$/i);
   if (!match) {
     const words = text.split(/\s+/).filter(Boolean);
-    return words.length > 2
-      ? [words.slice(0, 2).join(' '), words.slice(2, 4).join(' ')]
+    return words.length >= 2
+      ? [words[0], words.slice(1).join(' ')]
       : [text];
   }
   const code = match[1].replace(/\s+/g, '').toUpperCase();
@@ -278,7 +292,7 @@ function splitStoreAxisLabel(rawName) {
   let place = parts[0] || rest;
   if (
     parts.length >= 2 &&
-    /^bogot[aá]$/i.test(
+    /^(bogot[aá]|cali|medell[ií]n|cartagena|barranquilla|c[uú]cuta|pereira|palmira|pasto|popay[aá]n|neiva)$/i.test(
       parts[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     )
   ) {
@@ -291,12 +305,8 @@ function splitStoreAxisLabel(rawName) {
     .replace(/^plaza\s+de\s+las\s+am[eé]ricas$/i, 'Plaza Américas')
     .replace(/^outlet\s+las\s+am[eé]ricas$/i, 'Outlet Américas');
 
-  const words = place.split(/\s+/).filter(Boolean);
-  if (place.length <= 14 || words.length <= 1) {
-    return [code, place];
-  }
-  const mid = Math.ceil(words.length / 2);
-  return [code, words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
+  if (place.length <= 14) return [code, place];
+  return [code, `${place.slice(0, 13)}…`];
 }
 
 function createStoreAxisTick(isMobile) {
@@ -330,7 +340,7 @@ function createStoreAxisTick(isMobile) {
             dy={6}
             textAnchor="middle"
             fill={idx === 0 ? '#0F172A' : '#475569'}
-            fontSize={idx === 0 ? 10.5 : 9.5}
+            fontSize={idx === 0 ? 10 : 9}
             fontWeight={idx === 0 ? 800 : 600}
           >
             {line}
@@ -398,10 +408,12 @@ export default function App() {
         const effStores = getEffectiveStores(merged);
         const sNames = {};
         const sCanals = {};
+        const sLeaders = {};
         const sPhones = {};
         effStores.forEach((s) => {
           sNames[s.id] = s.name;
           sCanals[s.id] = s.canal;
+          sLeaders[s.id] = s.leader;
           sPhones[s.id] = s.phone || '';
         });
         return {
@@ -409,6 +421,7 @@ export default function App() {
           storesList: effStores,
           storeNames: sNames,
           storeCanals: sCanals,
+          storeLeaders: sLeaders,
           storePhones: sPhones,
         };
       }
@@ -495,21 +508,49 @@ export default function App() {
       .sort((a, b) => a.day - b.day);
   }, [config.year, config.monthNum]);
 
+  // Lista única de líderes (con Almacenes Cerrados visible al final para filtrar fácil)
+  const allLeadersList = useMemo(() => {
+    const set = new Set();
+    activeCatalogStores.forEach((st) => {
+      set.add(st.leader || 'Sin Líder');
+    });
+    return Array.from(set).sort((a, b) => {
+      if (a === CLOSED_STORES_LEADER) return 1;
+      if (b === CLOSED_STORES_LEADER) return -1;
+      return a.localeCompare(b, 'es');
+    });
+  }, [activeCatalogStores]);
+
+  // Navegación y filtros en cascada (Líder -> Canal/Cia -> Tienda -> Activaciones -> Fechas)
   const [activeTab, setActiveTab] = useState('dashboard');
   const [startDay, setStartDay] = useState(1);
-  const [cutoffDay, setCutoffDay] = useState(27);
+  const [cutoffDay, setCutoffDay] = useState(21);
+  const [leaderFilter, setLeaderFilter] = useState('ALL');
   const [canalFilter, setCanalFilter] = useState('ALL');
   const [storeFilter, setStoreFilter] = useState('ALL');
   const [activationFilter, setActivationFilter] = useState('ALL');
   const [capturaStore, setCapturaStore] = useState(
-    () => activeCatalogStores[0]?.id || 'FQ043'
+    () => activeCatalogStores[0]?.id || 'Q129'
   );
   const [storeTabFilter, setStoreTabFilter] = useState('ALL');
   const [rankingIndicator, setRankingIndicator] = useState('sales');
 
+  // Candado PIN de Administrador (Modo Consulta por defecto; se desbloquea con PIN)
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(() => {
+    try {
+      return sessionStorage.getItem(`${STORAGE_KEY_PREFIX}_admin`) === '1';
+    } catch (e) {
+      return false;
+    }
+  });
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pendingAdminAction, setPendingAdminAction] = useState(null);
+
   // Formulario rápido en Venta por Tienda
   const [quickStore, setQuickStore] = useState(
-    () => activeCatalogStores[0]?.id || 'FQ043'
+    () => activeCatalogStores[0]?.id || 'Q129'
   );
   const [quickDay, setQuickDay] = useState(1);
   const [quickOperated, setQuickOperated] = useState(true);
@@ -522,34 +563,39 @@ export default function App() {
   const [quickTicketsLY, setQuickTicketsLY] = useState('');
   const [quickTrafficLY, setQuickTrafficLY] = useState('');
 
-  // Estados para Agregar / Modificar Tiendas y Activaciones Semanales en Parámetros
+  // Estados para Parámetros (Tiendas, Líderes, PIN y Activaciones)
   const [newStoreCanal, setNewStoreCanal] = useState('Q');
+  const [newStoreLeader, setNewStoreLeader] = useState('FLOREZ PEÑA FREDY FABIAN');
   const [newStoreCode, setNewStoreCode] = useState('');
   const [newStoreName, setNewStoreName] = useState('');
   const [newStorePhone, setNewStorePhone] = useState('');
   const [codeDrafts, setCodeDrafts] = useState({});
   const [hasUnsavedParams, setHasUnsavedParams] = useState(false);
+  const [paramsStoreSearch, setParamsStoreSearch] = useState('');
+  const [paramsLeaderFilter, setParamsLeaderFilter] = useState('ALL');
 
   const [weeklyEventText, setWeeklyEventText] = useState('');
   const [weekStartDay, setWeekStartDay] = useState(1);
   const [weekEndDay, setWeekEndDay] = useState(6);
 
-  // Modales: Cargue Masivo Excel, Carpeta de Archivos, WhatsApp, IA y Limpiar (3 pasos)
+  // Modales: Cargue Masivo Excel (4 modos), Carpeta, WhatsApp, IA y Limpiar 3 pasos
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkField, setBulkField] = useState('ppto');
   const [bulkRawText, setBulkRawText] = useState('');
-  const [bulkMode, setBulkMode] = useState('daily_report'); // 'daily_report' | 'matrix'
+  const [bulkMode, setBulkMode] = useState('daily_report'); // 'daily_report' | 'traffic_report' | 'pivot_budget' | 'matrix'
   const [bulkTargetDay, setBulkTargetDay] = useState(1);
   const [bulkDailyIncludeLY, setBulkDailyIncludeLY] = useState(true);
   const [bulkDailyIncludePpto, setBulkDailyIncludePpto] = useState(false);
+  const [bulkTrafficIncludeSales, setBulkTrafficIncludeSales] = useState(false);
 
   const [filesMenuOpen, setFilesMenuOpen] = useState(false);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
+  const [whatsappSearch, setWhatsappSearch] = useState('');
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [sentWhatsAppIds, setSentWhatsAppIds] = useState({});
   const [copiedKey, setCopiedKey] = useState(null);
 
-  // Modal de borrado seguro con 3 confirmaciones (tienda + día/rango/mes)
+  // Modal de borrado seguro con 3 confirmaciones
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [clearStoreId, setClearStoreId] = useState('ALL');
   const [clearDateMode, setClearDateMode] = useState('single'); // 'single' | 'range' | 'month'
@@ -592,12 +638,13 @@ export default function App() {
     }
   }, [bulkModalOpen, effectiveCutoffDay]);
 
+  // Tiendas filtradas por Líder + Canal/Cia
   const visibleStores = useMemo(() => {
     return activeCatalogStores.filter((st) => {
-      const stCanal = config.storeCanals?.[st.id] || st.canal;
-      return canalFilter === 'ALL' || stCanal === canalFilter;
+      if (leaderFilter !== 'ALL' && st.leader !== leaderFilter) return false;
+      return matchesCanalFilter(st, canalFilter);
     });
-  }, [activeCatalogStores, canalFilter, config.storeCanals]);
+  }, [activeCatalogStores, leaderFilter, canalFilter]);
 
   const monthUniqueEvents = useMemo(
     () =>
@@ -675,7 +722,52 @@ export default function App() {
 
   const showToast = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 3600);
+  };
+
+  // ============================================================================
+  // CANDADO CON PIN DE ADMINISTRADOR (MODO CONSULTA VS MODO EDICIÓN)
+  // ============================================================================
+
+  const requireAdmin = (onAuthorized) => {
+    if (isAdminUnlocked) {
+      onAuthorized();
+      return;
+    }
+    setPendingAdminAction(() => onAuthorized);
+    setPinInput('');
+    setPinError('');
+    setPinModalOpen(true);
+  };
+
+  const handleSubmitPin = (e) => {
+    e.preventDefault();
+    const expectedPin = String(config.adminPin || INITIAL_CONFIG.adminPin || '2026').trim();
+    if (pinInput.trim() === expectedPin) {
+      setIsAdminUnlocked(true);
+      try {
+        sessionStorage.setItem(`${STORAGE_KEY_PREFIX}_admin`, '1');
+      } catch (err) {}
+      setPinModalOpen(false);
+      setPinInput('');
+      setPinError('');
+      showToast('Modo Administrador desbloqueado. Ya puedes cargar Excel, editar y guardar.');
+      if (typeof pendingAdminAction === 'function') {
+        const fn = pendingAdminAction;
+        setPendingAdminAction(null);
+        fn();
+      }
+    } else {
+      setPinError('PIN incorrecto. Intenta nuevamente.');
+    }
+  };
+
+  const handleLockAdmin = () => {
+    setIsAdminUnlocked(false);
+    try {
+      sessionStorage.removeItem(`${STORAGE_KEY_PREFIX}_admin`);
+    } catch (err) {}
+    showToast('Tablero bloqueado en Modo Consulta (solo lectura).');
   };
 
   const handleCopyFirestoreRules = async () => {
@@ -695,6 +787,10 @@ export default function App() {
 
   const handleApplyWeeklyActivation = (e) => {
     if (e) e.preventDefault();
+    if (!isAdminUnlocked) {
+      requireAdmin(() => {});
+      return;
+    }
     const label = weeklyEventText.trim();
     if (!label) {
       showToast('Escribe el nombre de la activación de la semana antes de aplicar.');
@@ -717,6 +813,10 @@ export default function App() {
   };
 
   const handleResetRangeToBase = () => {
+    if (!isAdminUnlocked) {
+      requireAdmin(() => {});
+      return;
+    }
     const start = Math.max(1, Math.min(daysCount, Number(weekStartDay) || 1));
     const end = Math.max(start, Math.min(daysCount, Number(weekEndDay) || start));
 
@@ -737,17 +837,23 @@ export default function App() {
   };
 
   // ============================================================================
-  // GESTIÓN DE TIENDAS Y TELÉFONOS WHATSAPP EN PARÁMETROS
+  // GESTIÓN DE TIENDAS, LÍDERES Y TELÉFONOS WHATSAPP EN PARÁMETROS
   // ============================================================================
 
   const handleAddStore = (e) => {
     e.preventDefault();
-    const cleanCode = newStoreCode.trim().toUpperCase().replace(/\s+/g, '');
+    if (!isAdminUnlocked) {
+      requireAdmin(() => {});
+      return;
+    }
+    const cleanCode = normalizeStoreId(newStoreCode, inferCiaFromCanal(newStoreCanal));
     const cleanName = (newStoreName.trim() || cleanCode).trim();
     const cleanPhone = newStorePhone.trim();
+    const cleanLeader = (newStoreLeader || 'Sin Líder').replace(/\s+/g, ' ').trim();
+    const cleanCia = inferCiaFromCanal(newStoreCanal);
 
     if (!cleanCode) {
-      showToast('Escribe un código para la tienda (ej. Q003 o FQ052).');
+      showToast('Escribe un código para la tienda (ej. Q160, QST511 o FQ120).');
       return;
     }
 
@@ -762,7 +868,14 @@ export default function App() {
 
     const updatedStoresList = [
       ...activeCatalogStores,
-      { id: cleanCode, canal: newStoreCanal, name: cleanName, phone: cleanPhone },
+      {
+        id: cleanCode,
+        canal: newStoreCanal,
+        cia: cleanCia,
+        leader: cleanLeader,
+        name: cleanName,
+        phone: cleanPhone,
+      },
     ];
 
     setConfig((prev) => ({
@@ -770,6 +883,7 @@ export default function App() {
       storesList: updatedStoresList,
       storeNames: { ...prev.storeNames, [cleanCode]: cleanName },
       storeCanals: { ...prev.storeCanals, [cleanCode]: newStoreCanal },
+      storeLeaders: { ...(prev.storeLeaders || {}), [cleanCode]: cleanLeader },
       storePhones: { ...(prev.storePhones || {}), [cleanCode]: cleanPhone },
     }));
 
@@ -802,19 +916,23 @@ export default function App() {
     setNewStorePhone('');
     setHasUnsavedParams(true);
     showToast(
-      `Tienda [${newStoreCanal}] ${cleanName} agregada. Pulsa "Guardar cambios" para confirmar.`
+      `Tienda [${newStoreCanal}] ${cleanName} agregada a ${getShortLeaderName(cleanLeader)}.`
     );
   };
 
   const handleRemoveStore = (storeId) => {
+    if (!isAdminUnlocked) {
+      requireAdmin(() => {});
+      return;
+    }
     if (activeCatalogStores.length <= 1) {
-      showToast('Debe quedar al menos una tienda activa en la zona.');
+      showToast('Debe quedar al menos una tienda activa.');
       return;
     }
     const storeLabel = config.storeNames?.[storeId] || storeId;
     setConfirmModal({
       title: `Quitar tienda ${storeLabel} (${storeId})`,
-      message: `Se quitará la tienda "${storeLabel}" (${storeId}) del listado de la zona.`,
+      message: `Se quitará la tienda "${storeLabel}" (${storeId}) del maestro nacional.`,
       confirmText: 'Quitar tienda',
       type: 'danger',
       onConfirm: () => {
@@ -823,9 +941,11 @@ export default function App() {
         );
         const updatedNames = { ...config.storeNames };
         const updatedCanals = { ...config.storeCanals };
+        const updatedLeaders = { ...(config.storeLeaders || {}) };
         const updatedPhones = { ...(config.storePhones || {}) };
         delete updatedNames[storeId];
         delete updatedCanals[storeId];
+        delete updatedLeaders[storeId];
         delete updatedPhones[storeId];
 
         setConfig((prev) => ({
@@ -833,6 +953,7 @@ export default function App() {
           storesList: updatedStoresList,
           storeNames: updatedNames,
           storeCanals: updatedCanals,
+          storeLeaders: updatedLeaders,
           storePhones: updatedPhones,
         }));
 
@@ -844,63 +965,70 @@ export default function App() {
 
         setConfirmModal(null);
         setHasUnsavedParams(true);
-        showToast(
-          `Tienda ${storeLabel} quitada. Pulsa "Guardar cambios" para confirmar.`
-        );
+        showToast(`Tienda ${storeLabel} quitada. Pulsa "Guardar cambios" para confirmar.`);
       },
     });
   };
 
   const handleUpdateStoreCanal = (storeId, newCanal) => {
+    if (!isAdminUnlocked) return;
+    const newCia = inferCiaFromCanal(newCanal);
     const updatedStoresList = activeCatalogStores.map((s) =>
-      s.id === storeId ? { ...s, canal: newCanal } : s
+      s.id === storeId ? { ...s, canal: newCanal, cia: newCia } : s
     );
     setConfig((prev) => ({
       ...prev,
       storesList: updatedStoresList,
-      storeCanals: {
-        ...prev.storeCanals,
-        [storeId]: newCanal,
-      },
+      storeCanals: { ...prev.storeCanals, [storeId]: newCanal },
+    }));
+    setHasUnsavedParams(true);
+  };
+
+  const handleUpdateStoreLeader = (storeId, newLeader) => {
+    if (!isAdminUnlocked) return;
+    const updatedStoresList = activeCatalogStores.map((s) =>
+      s.id === storeId ? { ...s, leader: newLeader } : s
+    );
+    setConfig((prev) => ({
+      ...prev,
+      storesList: updatedStoresList,
+      storeLeaders: { ...(prev.storeLeaders || {}), [storeId]: newLeader },
     }));
     setHasUnsavedParams(true);
   };
 
   const handleUpdateStoreName = (storeId, newName) => {
+    if (!isAdminUnlocked) return;
     const updatedStoresList = activeCatalogStores.map((s) =>
       s.id === storeId ? { ...s, name: newName } : s
     );
     setConfig((prev) => ({
       ...prev,
       storesList: updatedStoresList,
-      storeNames: {
-        ...prev.storeNames,
-        [storeId]: newName,
-      },
+      storeNames: { ...prev.storeNames, [storeId]: newName },
     }));
     setHasUnsavedParams(true);
   };
 
   const handleUpdateStorePhone = (storeId, newPhone) => {
+    if (!isAdminUnlocked) return;
     const updatedStoresList = activeCatalogStores.map((s) =>
       s.id === storeId ? { ...s, phone: newPhone } : s
     );
     setConfig((prev) => ({
       ...prev,
       storesList: updatedStoresList,
-      storePhones: {
-        ...(prev.storePhones || {}),
-        [storeId]: newPhone,
-      },
+      storePhones: { ...(prev.storePhones || {}), [storeId]: newPhone },
     }));
     setHasUnsavedParams(true);
   };
 
   const handleCommitStoreCodeRename = (oldId) => {
+    if (!isAdminUnlocked) return;
     const draft = codeDrafts[oldId];
     if (draft === undefined) return;
 
-    const cleanNewId = draft.trim().toUpperCase().replace(/\s+/g, '');
+    const cleanNewId = normalizeStoreId(draft);
     setCodeDrafts((prev) => {
       const copy = { ...prev };
       delete copy[oldId];
@@ -918,9 +1046,11 @@ export default function App() {
       return;
     }
 
-    const currentName = config.storeNames?.[oldId] || oldId;
-    const currentCanal = config.storeCanals?.[oldId] || 'Q';
-    const currentPhone = config.storePhones?.[oldId] || '';
+    const oldStore = activeCatalogStores.find((s) => s.id === oldId);
+    const currentName = config.storeNames?.[oldId] || oldStore?.name || oldId;
+    const currentCanal = config.storeCanals?.[oldId] || oldStore?.canal || 'Q';
+    const currentLeader = config.storeLeaders?.[oldId] || oldStore?.leader || 'Sin Líder';
+    const currentPhone = config.storePhones?.[oldId] || oldStore?.phone || '';
     const nextName =
       currentName.toUpperCase() === oldId.toUpperCase()
         ? cleanNewId
@@ -928,18 +1058,28 @@ export default function App() {
 
     const updatedStoresList = activeCatalogStores.map((s) =>
       s.id === oldId
-        ? { id: cleanNewId, canal: currentCanal, name: nextName, phone: currentPhone }
+        ? {
+            id: cleanNewId,
+            canal: currentCanal,
+            cia: inferCiaFromCanal(currentCanal),
+            leader: currentLeader,
+            name: nextName,
+            phone: currentPhone,
+          }
         : s
     );
 
     const updatedNames = { ...config.storeNames };
     const updatedCanals = { ...config.storeCanals };
+    const updatedLeaders = { ...(config.storeLeaders || {}) };
     const updatedPhones = { ...(config.storePhones || {}) };
     delete updatedNames[oldId];
     delete updatedCanals[oldId];
+    delete updatedLeaders[oldId];
     delete updatedPhones[oldId];
     updatedNames[cleanNewId] = nextName;
     updatedCanals[cleanNewId] = currentCanal;
+    updatedLeaders[cleanNewId] = currentLeader;
     updatedPhones[cleanNewId] = currentPhone;
 
     setConfig((prev) => ({
@@ -947,6 +1087,7 @@ export default function App() {
       storesList: updatedStoresList,
       storeNames: updatedNames,
       storeCanals: updatedCanals,
+      storeLeaders: updatedLeaders,
       storePhones: updatedPhones,
     }));
 
@@ -970,20 +1111,32 @@ export default function App() {
   };
 
   const handleSaveAllParams = async () => {
+    if (!isAdminUnlocked) {
+      requireAdmin(() => {});
+      return;
+    }
     const cleanStoresList = activeCatalogStores.map((st) => {
       const name =
         (config.storeNames?.[st.id] || st.name || st.id).trim() || st.id;
       const canal = config.storeCanals?.[st.id] || st.canal || 'Q';
+      const cia = inferCiaFromCanal(canal);
+      const leader = String(
+        config.storeLeaders?.[st.id] || st.leader || 'Sin Líder'
+      )
+        .replace(/\s+/g, ' ')
+        .trim();
       const phone = String(config.storePhones?.[st.id] ?? st.phone ?? '').trim();
-      return { id: st.id, canal, name, phone };
+      return { id: st.id, canal, cia, leader, name, phone };
     });
 
     const cleanNames = {};
     const cleanCanals = {};
+    const cleanLeaders = {};
     const cleanPhones = {};
     cleanStoresList.forEach((s) => {
       cleanNames[s.id] = s.name;
       cleanCanals[s.id] = s.canal;
+      cleanLeaders[s.id] = s.leader;
       cleanPhones[s.id] = s.phone;
     });
 
@@ -991,9 +1144,11 @@ export default function App() {
       ...config,
       managerName: (config.managerName || 'Clara').trim(),
       managerPhone: String(config.managerPhone || '').trim(),
+      adminPin: String(config.adminPin || '2026').trim() || '2026',
       storesList: cleanStoresList,
       storeNames: cleanNames,
       storeCanals: cleanCanals,
+      storeLeaders: cleanLeaders,
       storePhones: cleanPhones,
     };
 
@@ -1010,12 +1165,14 @@ export default function App() {
           leader: nextConfig.leader,
           managerName: nextConfig.managerName,
           managerPhone: nextConfig.managerPhone,
+          adminPin: nextConfig.adminPin,
           targetConversion: nextConfig.targetConversion,
           targetAPF: nextConfig.targetAPF,
           targetPPF: nextConfig.targetPPF,
           storesList: cleanStoresList,
           storeNames: cleanNames,
           storeCanals: cleanCanals,
+          storeLeaders: cleanLeaders,
           storePhones: cleanPhones,
         })
       );
@@ -1024,18 +1181,55 @@ export default function App() {
     const synced = await forceSyncNow();
     if (synced) {
       showToast(
-        `¡Guardado! Tiendas (${cleanStoresList.length}), contactos WhatsApp y activaciones sincronizados.`
+        `¡Guardado! ${cleanStoresList.length} tiendas, PIN, WhatsApp y activaciones sincronizados.`
       );
     } else {
       showToast(
-        `Guardado localmente. Revisa la conexión a Firebase para sincronizar entre dispositivos.`
+        `Guardado localmente. Revisa las reglas de Firestore para sincronizar en la nube.`
       );
     }
   };
 
   // ============================================================================
-  // CARGUE MASIVO DESDE EXCEL (INFORME DIARIO 2026 + MATRIZ MENSUAL)
+  // CARGUE MASIVO DESDE EXCEL (4 MODOS: VENTAS DIARIO · TRÁFICO · PPTO DINÁMICO · MATRIZ)
   // ============================================================================
+
+  const dailyReportPreview = useMemo(() => {
+    if (!bulkModalOpen || bulkMode !== 'daily_report') return null;
+    return parseDailySalesReportFromExcel(
+      bulkRawText,
+      activeCatalogStores,
+      config.storeNames
+    );
+  }, [bulkModalOpen, bulkMode, bulkRawText, activeCatalogStores, config.storeNames]);
+
+  const trafficReportPreview = useMemo(() => {
+    if (!bulkModalOpen || bulkMode !== 'traffic_report') return null;
+    return parseTrafficReportFromExcel(
+      bulkRawText,
+      activeCatalogStores,
+      config.storeNames,
+      config.year,
+      config.monthNum
+    );
+  }, [
+    bulkModalOpen,
+    bulkMode,
+    bulkRawText,
+    activeCatalogStores,
+    config.storeNames,
+    config.year,
+    config.monthNum,
+  ]);
+
+  const pivotBudgetPreview = useMemo(() => {
+    if (!bulkModalOpen || bulkMode !== 'pivot_budget') return null;
+    return parseNationalPivotBudgetFromExcel(
+      bulkRawText,
+      activeCatalogStores,
+      daysCount
+    );
+  }, [bulkModalOpen, bulkMode, bulkRawText, activeCatalogStores, daysCount]);
 
   const bulkPreview = useMemo(() => {
     if (!bulkModalOpen || bulkMode !== 'matrix') return null;
@@ -1054,19 +1248,10 @@ export default function App() {
     daysCount,
   ]);
 
-  const dailyReportPreview = useMemo(() => {
-    if (!bulkModalOpen || bulkMode !== 'daily_report') return null;
-    return parseDailySalesReportFromExcel(
-      bulkRawText,
-      activeCatalogStores,
-      config.storeNames
-    );
-  }, [bulkModalOpen, bulkMode, bulkRawText, activeCatalogStores, config.storeNames]);
-
   const handleDownloadBulkTemplate = () => {
     const dayHeaders = Array.from({ length: daysCount }, (_, i) => `Dia_${i + 1}`);
     const header = ['Codigo_Tienda', 'Nombre_Tienda', ...dayHeaders].join(';');
-    const rows = activeCatalogStores.map((st) => {
+    const rows = visibleStores.map((st) => {
       const storeRows = records.stores[st.id] || [];
       const vals = Array.from({ length: daysCount }, (_, idx) => {
         const v = storeRows[idx]?.[bulkField] ?? 0;
@@ -1087,6 +1272,7 @@ export default function App() {
   };
 
   const handleApplyBulkUpload = () => {
+    // 1. INFORME DE VENTAS DIARIO
     if (bulkMode === 'daily_report') {
       if (!dailyReportPreview?.ok) return;
       const targetDay = Math.min(Math.max(1, Number(bulkTargetDay) || 1), daysCount);
@@ -1137,6 +1323,132 @@ export default function App() {
       return;
     }
 
+    // 2. TRÁFICO MASIVO (Fecha | Tienda | Codigo | Entradas | Venta | Facturas | Articulos)
+    if (bulkMode === 'traffic_report') {
+      if (!trafficReportPreview?.ok) return;
+
+      setRecords((prev) => {
+        const nextStores = { ...prev.stores };
+        Object.entries(trafficReportPreview.updatesByStoreDay).forEach(
+          ([storeId, daysObj]) => {
+            const currentArr =
+              nextStores[storeId] ||
+              createEmptyStoreRecords(
+                config.year,
+                config.monthNum,
+                activeCatalogStores
+              ).stores[storeId];
+
+            nextStores[storeId] = currentArr.map((row) => {
+              const entry = daysObj[row.day];
+              if (!entry) return row;
+              return {
+                ...row,
+                operated:
+                  entry.traffic > 0 || entry.sales > 0 ? true : row.operated,
+                traffic: entry.traffic,
+                ...(bulkTrafficIncludeSales
+                  ? {
+                      sales: entry.sales,
+                      tickets: entry.tickets,
+                      units: entry.units,
+                    }
+                  : {}),
+              };
+            });
+          }
+        );
+        return { ...prev, stores: nextStores };
+      });
+
+      const daysTxt =
+        trafficReportPreview.daysDetected.length === 1
+          ? `día ${trafficReportPreview.daysDetected[0]}`
+          : `${trafficReportPreview.daysDetected.length} días`;
+      showToast(
+        `Tráfico cargado en ${trafficReportPreview.storesUpdatedCount} tiendas (${daysTxt} · ${fmtInt(
+          trafficReportPreview.totalEntradas
+        )} entradas).`
+      );
+      setBulkModalOpen(false);
+      setBulkRawText('');
+      return;
+    }
+
+    // 3. PRESUPUESTO NACIONAL DESDE TABLA DINÁMICA (Lider | cia | co | Desc | Fechas...)
+    if (bulkMode === 'pivot_budget') {
+      if (!pivotBudgetPreview?.ok) return;
+
+      const existingMap = new Map(activeCatalogStores.map((s) => [s.id, s]));
+      pivotBudgetPreview.parsedStores.forEach((ps) => {
+        const prevSt = existingMap.get(ps.id);
+        existingMap.set(ps.id, {
+          id: ps.id,
+          canal: ps.canal,
+          cia: ps.cia,
+          leader: ps.leader,
+          name: ps.name,
+          phone: prevSt?.phone || ps.phone || '',
+        });
+      });
+
+      const mergedStoresList = Array.from(existingMap.values());
+      const nextNames = {};
+      const nextCanals = {};
+      const nextLeaders = {};
+      const nextPhones = {};
+      mergedStoresList.forEach((s) => {
+        nextNames[s.id] = s.name;
+        nextCanals[s.id] = s.canal;
+        nextLeaders[s.id] = s.leader;
+        nextPhones[s.id] = s.phone || '';
+      });
+
+      setConfig((prev) => ({
+        ...prev,
+        storesList: mergedStoresList,
+        storeNames: nextNames,
+        storeCanals: nextCanals,
+        storeLeaders: nextLeaders,
+        storePhones: nextPhones,
+      }));
+
+      setRecords((prev) => {
+        const base = normalizeStoreRecords(
+          prev,
+          config.year,
+          config.monthNum,
+          mergedStoresList
+        );
+        const nextStores = { ...base.stores };
+
+        Object.entries(pivotBudgetPreview.updatesByStore).forEach(
+          ([storeId, daysMap]) => {
+            const currentArr = nextStores[storeId] || [];
+            nextStores[storeId] = currentArr.map((row) => {
+              if (daysMap[row.day] !== undefined) {
+                return { ...row, ppto: daysMap[row.day] };
+              }
+              return row;
+            });
+          }
+        );
+
+        return { stores: nextStores };
+      });
+
+      showToast(
+        `Presupuesto Nacional cargado: ${pivotBudgetPreview.parsedStores.length} tiendas (${pivotBudgetPreview.leadersCount} líderes · ${fmtMillions(
+          pivotBudgetPreview.totalBudget,
+          1
+        )}).`
+      );
+      setBulkModalOpen(false);
+      setBulkRawText('');
+      return;
+    }
+
+    // 4. MATRIZ MENSUAL
     if (!bulkPreview?.ok) return;
     setRecords((prev) => {
       const nextStores = { ...prev.stores };
@@ -1181,24 +1493,28 @@ export default function App() {
   };
 
   // ============================================================================
-  // ACCIONES: LIMPIAR BLINDADO (3 CONFIRMACIONES POR TIENDA Y FECHA), CSV Y JSON
+  // LIMPIAR BLINDADO (3 CONFIRMACIONES POR TIENDA/FILTRO Y FECHA), CSV Y JSON
   // ============================================================================
 
   const handleOpenClearModal = () => {
     setFilesMenuOpen(false);
-    setClearStoreId(storeFilter !== 'ALL' ? storeFilter : 'ALL');
-    setClearDateMode('single');
-    setClearSingleDay(effectiveCutoffDay);
-    setClearRangeStart(effectiveStartDay);
-    setClearRangeEnd(effectiveCutoffDay);
-    setClearStep(1);
-    setClearModalOpen(true);
+    requireAdmin(() => {
+      setClearStoreId(storeFilter !== 'ALL' ? storeFilter : 'ALL');
+      setClearDateMode('single');
+      setClearSingleDay(effectiveCutoffDay);
+      setClearRangeStart(effectiveStartDay);
+      setClearRangeEnd(effectiveCutoffDay);
+      setClearStep(1);
+      setClearModalOpen(true);
+    });
   };
 
   const getClearSummaryText = () => {
     const storeTxt =
       clearStoreId === 'ALL'
-        ? `TODAS las tiendas (${activeCatalogStores.length})`
+        ? leaderFilter !== 'ALL'
+          ? `todas las tiendas de ${getShortLeaderName(leaderFilter)} (${visibleStores.length})`
+          : `TODAS las tiendas visibles (${visibleStores.length})`
         : config.storeNames?.[clearStoreId] || clearStoreId;
 
     const rStart = Math.min(clearRangeStart, clearRangeEnd);
@@ -1221,7 +1537,7 @@ export default function App() {
     const { storeTxt, dateTxt, rStart, rEnd } = getClearSummaryText();
     const targetStoreIds =
       clearStoreId === 'ALL'
-        ? activeCatalogStores.map((s) => s.id)
+        ? visibleStores.map((s) => s.id)
         : [clearStoreId];
 
     setRecords((prev) => {
@@ -1264,42 +1580,37 @@ export default function App() {
 
   const handleExportCSV = () => {
     setFilesMenuOpen(false);
-    const storeHeaders = activeCatalogStores.flatMap((st) => [
-      `${st.id} Ppto`,
-      `${st.id} Venta`,
-      `${st.id} Unidades`,
-      `${st.id} Facturas`,
-      `${st.id} Trafico`,
-      `${st.id} Venta_LY`,
-    ]);
-
     const headers = [
+      'Lider',
+      'Cia',
+      'Canal',
+      'Codigo',
+      'Tienda',
       'Fecha',
-      'Dia Semana',
+      'Dia_Semana',
       'Semana',
-      'Evento Comercial',
-      'Es Activacion',
-      ...storeHeaders,
-      'Total Ppto',
-      'Total Venta',
-      'Total Venta LY',
+      'Evento',
+      'Ppto',
+      'Venta',
+      'Unidades',
+      'Facturas',
+      'Trafico',
+      'Venta_LY',
     ];
 
     const rows = [headers.join(';')];
-    for (let d = 0; d < daysCount; d++) {
-      const meta = getDayMetadata(
-        d + 1,
-        config.year,
-        config.monthNum,
-        config.holidays,
-        eventsMap
-      );
-      let zonePpto = 0;
-      let zoneSales = 0;
-      let zoneSalesLY = 0;
-
-      const storeCells = activeCatalogStores.flatMap((st) => {
-        const r = records.stores[st.id]?.[d] || {
+    visibleStores.forEach((st) => {
+      const stRows = records.stores[st.id] || [];
+      for (let d = effectiveStartDay - 1; d < effectiveCutoffDay; d++) {
+        const meta = getDayMetadata(
+          d + 1,
+          config.year,
+          config.monthNum,
+          config.holidays,
+          eventsMap
+        );
+        if (!matchesEventFilter(meta, activationFilter)) continue;
+        const r = stRows[d] || {
           ppto: 0,
           sales: 0,
           units: 0,
@@ -1307,26 +1618,27 @@ export default function App() {
           traffic: 0,
           salesLY: 0,
         };
-        zonePpto += r.ppto;
-        zoneSales += r.sales;
-        zoneSalesLY += r.salesLY;
-        return [r.ppto, r.sales, r.units, r.tickets, r.traffic, r.salesLY];
-      });
-
-      rows.push(
-        [
-          meta.dateStr,
-          `"${meta.dayType}"`,
-          meta.week,
-          `"${meta.event}"`,
-          meta.hasActivation ? 'SI' : 'NO',
-          ...storeCells,
-          zonePpto,
-          zoneSales,
-          zoneSalesLY,
-        ].join(';')
-      );
-    }
+        rows.push(
+          [
+            `"${st.leader}"`,
+            st.cia,
+            st.canal,
+            st.id,
+            `"${config.storeNames[st.id] || st.name}"`,
+            meta.dateStr,
+            `"${meta.dayType}"`,
+            meta.week,
+            `"${meta.event}"`,
+            r.ppto,
+            r.sales,
+            r.units,
+            r.tickets,
+            r.traffic,
+            r.salesLY,
+          ].join(';')
+        );
+      }
+    });
 
     const blob = new Blob(['\uFEFF' + rows.join('\n')], {
       type: 'text/csv;charset=utf-8;',
@@ -1334,16 +1646,16 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Zona_FQ_Q_${activeMonthName}_${config.year}_Corte_${effectiveCutoffDay}.csv`;
+    a.download = `Nacional_QUEST_${activeMonthName}_${config.year}_Corte_${effectiveCutoffDay}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Reporte CSV exportado correctamente.');
+    showToast('Sábana CSV exportada correctamente.');
   };
 
   const handleExportJSON = () => {
     setFilesMenuOpen(false);
     const payload = {
-      version: 'Zona_FQ_Q_PPTO_v4',
+      version: 'Nacional_QUEST_v1',
       exportedAt: new Date().toISOString(),
       config,
       records,
@@ -1355,7 +1667,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Respaldo_Zona_FQ_Q_${activeMonthName}_${config.year}.json`;
+    a.download = `Respaldo_Nacional_QUEST_${activeMonthName}_${config.year}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Respaldo JSON descargado.');
@@ -1377,10 +1689,12 @@ export default function App() {
             importedStores = getEffectiveStores(parsed.config);
             const sNames = {};
             const sCanals = {};
+            const sLeaders = {};
             const sPhones = {};
             importedStores.forEach((s) => {
               sNames[s.id] = s.name;
               sCanals[s.id] = s.canal;
+              sLeaders[s.id] = s.leader;
               sPhones[s.id] = s.phone || '';
             });
             setConfig({
@@ -1389,6 +1703,7 @@ export default function App() {
               storesList: importedStores,
               storeNames: sNames,
               storeCanals: sCanals,
+              storeLeaders: sLeaders,
               storePhones: sPhones,
             });
           }
@@ -1423,25 +1738,20 @@ export default function App() {
   };
 
   // ============================================================================
-  // MOTOR DE CÁLCULOS FINANCIEROS, ACTIVACIONES Y RANGO DESDE — HASTA
+  // MOTOR DE CÁLCULOS FINANCIEROS NACIONAL (182 TIENDAS · LÍDERES · CIA 1/2)
   // ============================================================================
 
   const analytics = useMemo(() => {
     const convTargetFrac = (Number(config.targetConversion) || 20) / 100;
-    const apfTarget = Number(config.targetAPF) || 2.0;
-    const ppfTarget = Number(config.targetPPF) || 200000;
-    const ppaTarget = apfTarget > 0 ? ppfTarget / apfTarget : 100000;
+    const apfTarget = Number(config.targetAPF) || 2.1;
+    const ppfTarget = Number(config.targetPPF) || 185000;
+    const ppaTarget = apfTarget > 0 ? ppfTarget / apfTarget : 90000;
     const weekDefs = getWeekDefinitions(config.year, config.monthNum);
 
     const activeStores =
       storeFilter !== 'ALL'
         ? visibleStores.filter((s) => s.id === storeFilter)
         : visibleStores;
-
-    const sensorStores = activeStores.filter(
-      (s) => (config.storeCanals?.[s.id] || s.canal) !== 'FQ'
-    );
-    const hasTrafficScope = sensorStores.length > 0;
 
     let cumPpto = 0;
     let cumSales = 0;
@@ -1475,8 +1785,6 @@ export default function App() {
       let noSensorTickets = 0;
 
       activeStores.forEach((st) => {
-        const stCanal = config.storeCanals?.[st.id] || st.canal;
-        const isSensor = stCanal !== 'FQ';
         const r = records.stores[st.id]?.[idx] || {
           ppto: 0,
           sales: 0,
@@ -1498,7 +1806,8 @@ export default function App() {
         ticketsLY += r.ticketsLY;
         trafficLY += r.trafficLY;
 
-        if (isSensor && r.traffic > 0) {
+        // La conversión se calcula únicamente sobre tiendas/días que reportan Entradas > 0
+        if (r.traffic > 0) {
           sensorSales += r.sales;
           sensorTickets += r.tickets;
           sensorTraffic += r.traffic;
@@ -1591,6 +1900,13 @@ export default function App() {
     const daily = sliceToCutoff;
     const cutoffRow = dailyAll[effectiveCutoffDay - 1] || dailyAll[0];
 
+    const cumSensorTrafficCutoff = sliceToCutoff.reduce(
+      (acc, d) => acc + d.sensorTraffic,
+      0
+    );
+    const hasTrafficScope =
+      cumSensorTrafficCutoff > 0 || activeStores.some((s) => s.cia === '1');
+
     const summarizeBucket = (bucketDays) => {
       const dias = bucketDays.length;
       const diasConVenta = bucketDays.filter((d) => d.sales > 0).length;
@@ -1660,10 +1976,6 @@ export default function App() {
       (acc, d) => acc + d.sensorTickets,
       0
     );
-    const cumSensorTrafficCutoff = sliceToCutoff.reduce(
-      (acc, d) => acc + d.sensorTraffic,
-      0
-    );
     const cumNoSensorSalesCutoff = sliceToCutoff.reduce(
       (acc, d) => acc + d.noSensorSales,
       0
@@ -1680,7 +1992,7 @@ export default function App() {
 
     let lySensorTicketsCutoff = 0;
     let lySensorTrafficCutoff = 0;
-    sensorStores.forEach((st) => {
+    activeStores.forEach((st) => {
       const rows = records.stores[st.id] || [];
       for (let idx = effectiveStartDay - 1; idx < effectiveCutoffDay; idx++) {
         const r = rows[idx];
@@ -1747,7 +2059,7 @@ export default function App() {
       cumSalesCutoff > 0 || cumTicketsCutoff > 0 || cumTrafficCutoff > 0;
 
     const impactConv =
-      hasTrafficScope && cumSensorTrafficCutoff > 0 && cumSensorTicketsCutoff > 0
+      cumSensorTrafficCutoff > 0 && cumSensorTicketsCutoff > 0
         ? (cumSensorTicketsCutoff - cumSensorTrafficCutoff * convTargetFrac) *
           cumSensorPPF
         : 0;
@@ -1778,7 +2090,7 @@ export default function App() {
       : 0;
 
     const getLeverStatus = (hasData, impactVal, isNotApplicable = false) => {
-      if (isNotApplicable) return { label: 'SIN SENSOR FQ', tone: 'neutral' };
+      if (isNotApplicable) return { label: 'SIN TRÁFICO', tone: 'neutral' };
       if (!hasData) return { label: 'SIN DATOS', tone: 'neutral' };
       if (impactVal >= 0) return { label: 'EN META', tone: 'green' };
       return { label: 'NEGATIVO', tone: 'red' };
@@ -1890,7 +2202,6 @@ export default function App() {
       })
       .filter((q) => q.daysCount > 0);
 
-    // Resumen por día de la semana (Lunes, Lunes festivo, Martes, Martes festivo, etc.) al corte
     const dayTypeSummary = DAY_TYPE_SORT_ORDER.map((dt) => {
       const daysInDt = sliceToCutoff.filter((d) => d.dayType === dt);
       const ppto = daysInDt.reduce((acc, d) => acc + d.ppto, 0);
@@ -1919,7 +2230,7 @@ export default function App() {
 
     const computeStoreMetric = (st) => {
       const stCanal = config.storeCanals?.[st.id] || st.canal;
-      const hasSensor = stCanal !== 'FQ';
+      const stLeader = config.storeLeaders?.[st.id] || st.leader || 'Sin Líder';
       const rows = records.stores[st.id] || [];
       const monthPptoStore = rows.reduce(
         (acc, r, idx) => (dailyAll[idx]?.matchesFilter ? acc + r.ppto : acc),
@@ -1940,33 +2251,46 @@ export default function App() {
       const traffic = slice.reduce((acc, r) => acc + r.traffic, 0);
       const salesLY = slice.reduce((acc, r) => acc + r.salesLY, 0);
 
+      // Sensor solo sobre días con tráfico > 0 para no distorsionar conversión
+      let sTickets = 0;
+      let sTraffic = 0;
+      let sSales = 0;
+      slice.forEach((r) => {
+        if (r.traffic > 0) {
+          sTickets += r.tickets;
+          sTraffic += r.traffic;
+          sSales += r.sales;
+        }
+      });
+
+      const hasSensor = sTraffic > 0 || st.cia === '1';
       const compliance = ppto > 0 ? (sales / ppto) * 100 : 0;
       const debt = sales - ppto;
       const varSalesYoYStore =
         salesLY > 0 ? ((sales - salesLY) / salesLY) * 100 : 0;
-      const conversion =
-        hasSensor && traffic > 0 ? (tickets / traffic) * 100 : null;
+      const conversion = sTraffic > 0 ? (sTickets / sTraffic) * 100 : null;
       const apf = tickets > 0 ? units / tickets : 0;
       const ppf = tickets > 0 ? sales / tickets : 0;
       const ppa = units > 0 ? sales / units : 0;
       const share =
         totalScopeSalesCutoff > 0 ? (sales / totalScopeSalesCutoff) * 100 : 0;
 
+      const sPPF = sTickets > 0 ? sSales / sTickets : ppf;
       const sImpactConv =
-        hasSensor && traffic > 0 && tickets > 0
-          ? (tickets - traffic * convTargetFrac) * ppf
+        sTraffic > 0 && sTickets > 0
+          ? (sTickets - sTraffic * convTargetFrac) * sPPF
           : 0;
       const sImpactAPF =
         tickets > 0 && units > 0 ? (units - tickets * apfTarget) * ppa : 0;
       const sImpactPPF =
         tickets > 0 && sales > 0 ? sales - tickets * ppfTarget : 0;
       const sImpactNet =
-        hasSensor && traffic > 0
-          ? sales - traffic * convTargetFrac * ppfTarget
+        sTraffic > 0
+          ? sSales - sTraffic * convTargetFrac * ppfTarget + (sales - sSales - (tickets - sTickets) * ppfTarget)
           : sImpactPPF;
 
       const sLevers = [
-        ...(hasSensor ? [{ name: 'Conversión', impact: sImpactConv }] : []),
+        ...(sTraffic > 0 ? [{ name: 'Conversión', impact: sImpactConv }] : []),
         { name: 'APF', impact: sImpactAPF },
         { name: 'PPF', impact: sImpactPPF },
       ]
@@ -1976,6 +2300,9 @@ export default function App() {
       return {
         id: st.id,
         canal: stCanal,
+        cia: st.cia,
+        leader: stLeader,
+        leaderShort: getShortLeaderName(stLeader),
         hasSensor,
         name: config.storeNames?.[st.id] || st.name,
         phone: String(config.storePhones?.[st.id] ?? st.phone ?? '').trim(),
@@ -1990,6 +2317,8 @@ export default function App() {
         units,
         tickets,
         traffic,
+        sTickets,
+        sTraffic,
         compliance,
         debt,
         conversion,
@@ -2009,17 +2338,72 @@ export default function App() {
     const visibleIds = new Set(visibleStores.map((s) => s.id));
     const storesList = allStoresMetrics.filter((s) => visibleIds.has(s.id));
 
+    // Resumen consolidado por Líder (para gráficos nacionales legibles)
+    const leadersMap = {};
+    storesList.forEach((st) => {
+      const ld = st.leader || 'Sin Líder';
+      if (!leadersMap[ld]) {
+        leadersMap[ld] = {
+          leader: ld,
+          shortName: getShortLeaderName(ld),
+          storesCount: 0,
+          storesWithSales: 0,
+          ppto: 0,
+          sales: 0,
+          salesLY: 0,
+          units: 0,
+          tickets: 0,
+          traffic: 0,
+          sTickets: 0,
+          sTraffic: 0,
+          impactNet: 0,
+        };
+      }
+      const b = leadersMap[ld];
+      b.storesCount += 1;
+      if (st.sales > 0) b.storesWithSales += 1;
+      b.ppto += st.ppto;
+      b.sales += st.sales;
+      b.salesLY += st.salesLY;
+      b.units += st.units;
+      b.tickets += st.tickets;
+      b.traffic += st.traffic;
+      b.sTickets += st.sTickets;
+      b.sTraffic += st.sTraffic;
+      b.impactNet += st.impactNet;
+    });
+
+    const leadersSummary = Object.values(leadersMap)
+      .map((b) => ({
+        ...b,
+        pptoM: Number((b.ppto / 1_000_000).toFixed(1)),
+        salesM: Number((b.sales / 1_000_000).toFixed(1)),
+        compliance: b.ppto > 0 ? (b.sales / b.ppto) * 100 : 0,
+        debt: b.sales - b.ppto,
+        varSalesYoY:
+          b.salesLY > 0 ? ((b.sales - b.salesLY) / b.salesLY) * 100 : 0,
+        conversion: b.sTraffic > 0 ? (b.sTickets / b.sTraffic) * 100 : null,
+        apf: b.tickets > 0 ? b.units / b.tickets : 0,
+        ppf: b.tickets > 0 ? b.sales / b.tickets : 0,
+        ppa: b.units > 0 ? b.sales / b.units : 0,
+        share:
+          totalScopeSalesCutoff > 0 ? (b.sales / totalScopeSalesCutoff) * 100 : 0,
+      }))
+      .sort((a, b) => b.ppto - a.ppto);
+
     const storesWithSales = storesList.filter((s) => s.sales > 0);
     const bestSalesStore =
       storesWithSales.length > 0
         ? [...storesWithSales].sort((a, b) => b.sales - a.sales)[0]
         : null;
     const bestCompStore =
-      storesWithSales.length > 0
-        ? [...storesWithSales].sort((a, b) => b.compliance - a.compliance)[0]
+      storesWithSales.filter((s) => s.ppto > 0).length > 0
+        ? [...storesWithSales.filter((s) => s.ppto > 0)].sort(
+            (a, b) => b.compliance - a.compliance
+          )[0]
         : null;
     const sensorStoresWithConv = storesWithSales.filter(
-      (s) => s.hasSensor && s.conversion !== null && s.conversion > 0
+      (s) => s.conversion !== null && s.conversion > 0
     );
     const bestConvStore =
       sensorStoresWithConv.length > 0
@@ -2033,25 +2417,19 @@ export default function App() {
       visibleStores.length > 0 ? totalScopeSalesCutoff / visibleStores.length : 0;
 
     const warnings = [];
-    activeCatalogStores.forEach((st) => {
-      const stCanal = config.storeCanals?.[st.id] || st.canal;
-      const hasSensor = stCanal !== 'FQ';
+    activeStores.forEach((st) => {
       const storeLabel = config.storeNames[st.id] || st.id;
-
-      (records.stores[st.id] || []).forEach((r) => {
+      const rows = records.stores[st.id] || [];
+      for (let idx = effectiveStartDay - 1; idx < effectiveCutoffDay; idx++) {
+        const r = rows[idx];
+        if (!r) continue;
         if (r.sales > 0 && r.tickets <= 0) {
           warnings.push(`${storeLabel} Día ${r.day}: Venta registrada sin facturas.`);
-        } else if (hasSensor && r.sales > 0 && r.traffic <= 0) {
-          warnings.push(
-            `${storeLabel} Día ${r.day}: Tienda Q con venta registrada sin tráfico.`
-          );
         }
         if (!r.operated && r.sales > 0) {
-          warnings.push(
-            `${storeLabel} Día ${r.day}: Marcado como NO operó pero tiene venta.`
-          );
+          warnings.push(`${storeLabel} Día ${r.day}: Marcado como NO operó pero tiene venta.`);
         }
-      });
+      }
     });
 
     return {
@@ -2103,6 +2481,7 @@ export default function App() {
       varPPAYoY,
       allStoresMetrics,
       storesList,
+      leadersSummary,
       storesWithSales,
       bestSalesStore,
       bestCompStore,
@@ -2124,8 +2503,14 @@ export default function App() {
     daysCount,
   ]);
 
+  // En vista Nacional (más de 1 líder visible y sin tienda fija) agrupamos gráficos de barras por Líder
+  const isGroupedByLeader =
+    leaderFilter === 'ALL' &&
+    storeFilter === 'ALL' &&
+    analytics.leadersSummary.length > 1;
+
   // ============================================================================
-  // GENERADORES DE MENSAJES WHATSAPP (CLARA EJECUTIVO TOP 3 + TIENDAS CON VAR 2025)
+  // GENERADORES DE MENSAJES WHATSAPP (EJECUTIVO TOP 3 + CADA TIENDA)
   // ============================================================================
 
   const startDateFormatted = `${String(effectiveStartDay).padStart(
@@ -2143,14 +2528,27 @@ export default function App() {
       ? `al ${cutoffDateFormatted}`
       : `del ${startDateFormatted} al ${cutoffDateFormatted}`;
 
+  const activeCanalTitle = CANAL_LABELS[canalFilter] || canalFilter;
+  const activeLeaderTitle =
+    leaderFilter === 'ALL' ? 'Nacional' : getShortLeaderName(leaderFilter);
+
+  const activeStoreTitleSuffix =
+    storeFilter !== 'ALL'
+      ? ` · ${config.storeNames[storeFilter] || storeFilter}`
+      : leaderFilter !== 'ALL'
+      ? ` · ${activeLeaderTitle}${canalFilter !== 'ALL' ? ` (${canalFilter})` : ''}`
+      : ` · ${activeCanalTitle}`;
+
+  const activeScopeLabel =
+    storeFilter !== 'ALL'
+      ? config.storeNames[storeFilter] || storeFilter
+      : leaderFilter !== 'ALL'
+      ? `${activeLeaderTitle} (${visibleStores.length} tiendas)`
+      : `${activeCanalTitle} (${visibleStores.length} tiendas)`;
+
   const buildExecutiveWhatsAppMessage = () => {
     const bossName = (config.managerName || 'Clara').trim();
     const prevYear = (Number(config.year) || 2026) - 1;
-    const canalTitle = CANAL_LABELS[canalFilter] || canalFilter;
-    const scopeTitle =
-      storeFilter === 'ALL'
-        ? `${canalTitle} (${visibleStores.length} tiendas)`
-        : config.storeNames[storeFilter] || storeFilter;
 
     const yoyZoneLine =
       analytics.lySalesCutoff > 0
@@ -2176,7 +2574,7 @@ export default function App() {
       : `*En meta ✓*`;
 
     const convLeverLine = analytics.hasTrafficScope
-      ? `• Conv. (Q): *${fmtPct(
+      ? `• Conv. (con sensor): *${fmtPct(
           analytics.cumConversion,
           1
         )}* vs ${fmtPct(config.targetConversion, 1)} -> *${fmtMillions(
@@ -2184,32 +2582,28 @@ export default function App() {
           2,
           true
         )}*`
-      : `• Conv.: *N/A* (vista FQ sin sensor)`;
+      : `• Conv.: *N/A* (sin tráfico cargado)`;
 
-    // 1. Top 3 mejor cumplimiento
     const storesWithPpto = analytics.storesList.filter((st) => st.ppto > 0);
     const topBestComp = [...storesWithPpto]
       .sort((a, b) => b.compliance - a.compliance)
       .slice(0, 3);
     const bestCompIds = new Set(topBestComp.map((st) => st.id));
 
-    // 2. Top 3 menor cumplimiento (evita repetir tiendas del Top 3 si hay más de 3)
     const worstPool =
       storesWithPpto.length > 3
         ? storesWithPpto.filter((st) => !bestCompIds.has(st.id))
         : storesWithPpto;
     const topWorstComp = [...worstPool]
-      .sort((a, b) => a.compliance - b.compliance)
+      .sort((a, b) => a.debt - b.debt)
       .slice(0, 3);
 
-    // 3. Top 3 que más decrecen vs año anterior
     const hasAnyLY = analytics.storesList.some((st) => st.salesLY > 0);
     const topDecreasing = analytics.storesList
       .filter((st) => st.salesLY > 0 && st.varSalesYoY < 0)
       .sort((a, b) => a.varSalesYoY - b.varSalesYoY)
       .slice(0, 3);
 
-    // 4. Top 3 con mayor oportunidad por indicador (palanca con mayor venta perdida)
     const topOpportunity = analytics.storesList
       .filter((st) => st.topLosingLever !== null)
       .sort((a, b) => a.topLosingLever.impact - b.topLosingLever.impact)
@@ -2228,6 +2622,38 @@ export default function App() {
       }
       return `PPF ${fmtCOP(st.ppf)} vs ${fmtCOP(config.targetPPF)}`;
     };
+
+    const leaderRankBlock =
+      isGroupedByLeader && analytics.leadersSummary.some((l) => l.ppto > 0)
+        ? [
+            ``,
+            `*TOP 3 LÍDERES (CUMPLIMIENTO / MAYOR DEUDA)*`,
+            ...[...analytics.leadersSummary]
+              .filter((l) => l.ppto > 0)
+              .sort((a, b) => b.compliance - a.compliance)
+              .slice(0, 3)
+              .map(
+                (l) =>
+                  `▲ *${l.shortName}*: *${fmtPct(l.compliance, 1)}* (${fmtMillions(
+                    l.debt,
+                    1,
+                    true
+                  )})`
+              ),
+            ...[...analytics.leadersSummary]
+              .filter((l) => l.ppto > 0 && l.debt < 0)
+              .sort((a, b) => a.debt - b.debt)
+              .slice(0, 3)
+              .map(
+                (l) =>
+                  `▼ *${l.shortName}*: *${fmtPct(l.compliance, 1)}* (${fmtMillions(
+                    l.debt,
+                    1,
+                    true
+                  )})`
+              ),
+          ]
+        : [];
 
     const bestCompLines =
       topBestComp.length > 0
@@ -2281,7 +2707,7 @@ export default function App() {
 
     const lines = [
       `Hola *${bossName}*, reporte ejecutivo de *${config.zoneCode}* (${dateRangeLabel} · ${activeMonthName} ${config.year}).`,
-      `▪ Vista: ${scopeTitle} | Filtro: ${getActivationFilterLabel()}`,
+      `▪ Vista: ${activeScopeLabel} | Filtro: ${getActivationFilterLabel()}`,
       ``,
       `*1. RESUMEN EJECUTIVO*`,
       `• Venta: *${fmtMillions(analytics.cumSalesCutoff, 1)}* vs Ppto *${fmtMillions(
@@ -2295,7 +2721,7 @@ export default function App() {
         analytics.impactAllThree,
         2,
         true
-      )}* | Foco zona: ${focusZoneTxt}`,
+      )}* | Foco: ${focusZoneTxt}`,
       ``,
       `*2. PALANCAS (REAL VS META)*`,
       convLeverLine,
@@ -2306,11 +2732,12 @@ export default function App() {
       `• PPF: *${fmtCOP(analytics.cumPPF)}* vs ${fmtCOP(
         config.targetPPF
       )} -> *${fmtMillions(analytics.impactPPF, 2, true)}*`,
+      ...leaderRankBlock,
       ``,
-      `*3. TOP 3 MEJOR CUMPLIMIENTO*`,
+      `*3. TOP 3 TIENDAS MEJOR CUMPLIMIENTO*`,
       ...bestCompLines,
       ``,
-      `*4. TOP 3 MENOR CUMPLIMIENTO*`,
+      `*4. TOP 3 TIENDAS MAYOR DEUDA*`,
       ...worstCompLines,
       ``,
       `*5. TOP 3 MAYOR DECRECIMIENTO VS ${prevYear}*`,
@@ -2327,6 +2754,7 @@ export default function App() {
 
   const buildStoreWhatsAppMessage = (st) => {
     const prevYear = (Number(config.year) || 2026) - 1;
+    const hasConv = st.conversion !== null && st.sTraffic > 0;
 
     const yoyLine =
       st.salesLY > 0
@@ -2340,13 +2768,14 @@ export default function App() {
           )} en ${prevYear})`
         : `• Variación vs ${prevYear}: *Sin base ${prevYear}*`;
 
-    const convLine = st.hasSensor
-      ? `• Conversión: *${
-          st.conversion !== null ? fmtPct(st.conversion, 1) : '0.0%'
-        }* (Meta: ${fmtPct(config.targetConversion, 1)})`
+    const convLine = hasConv
+      ? `• Conversión: *${fmtPct(st.conversion, 1)}* (Meta: ${fmtPct(
+          config.targetConversion,
+          1
+        )})`
       : null;
 
-    const lostConvLine = st.hasSensor
+    const lostConvLine = hasConv
       ? `• Por Conversión: *${fmtMillions(st.impactConv, 2, true)}*`
       : null;
 
@@ -2452,7 +2881,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // DATOS ORDENABLES PARA TODAS LAS TABLAS
+  // DATOS ORDENABLES PARA TODAS LAS TABLAS (OPTIMIZADO PARA 182 TIENDAS)
   // ============================================================================
 
   const storesSummaryRanked = useMemo(() => {
@@ -2460,8 +2889,13 @@ export default function App() {
     return sorted.map((s, idx) => ({ ...s, rank: idx + 1 }));
   }, [analytics.storesList]);
 
-  const capturaStoreCanal = config.storeCanals?.[capturaStore] || 'Q';
-  const capturaIsFQ = capturaStoreCanal === 'FQ';
+  const capturaStoreObj = useMemo(
+    () => activeCatalogStores.find((s) => s.id === capturaStore) || activeCatalogStores[0],
+    [activeCatalogStores, capturaStore]
+  );
+  const capturaStoreCanal =
+    config.storeCanals?.[capturaStore] || capturaStoreObj?.canal || 'Q';
+  const capturaIsFQ = capturaStoreCanal === 'FQ' || capturaStoreCanal === 'FT';
 
   const capturaStoreRows = useMemo(() => {
     const stRows = records.stores[capturaStore] || [];
@@ -2500,60 +2934,68 @@ export default function App() {
     }).filter((row) => matchesEventFilter(row, activationFilter));
   }, [records.stores, capturaStore, daysCount, config, eventsMap, activationFilter]);
 
+  // Para evitar saturar el DOM con 182x31=5.600 filas editables a la vez:
+  // si hay >20 tiendas sin tienda puntual seleccionada en la tabla inferior, muestra el día de corte.
+  const storeDetailIsCutoffOnly =
+    storeTabFilter === 'ALL' && visibleStores.length > 20;
+
   const storeDetailFlatRows = useMemo(() => {
-    return visibleStores
-      .filter((st) => storeTabFilter === 'ALL' || storeTabFilter === st.id)
-      .flatMap((st) => {
-        const stCanal = config.storeCanals?.[st.id] || st.canal;
-        const hasSensor = stCanal !== 'FQ';
-        return (records.stores[st.id] || [])
-          .map((r, idx) => {
-            const meta = getDayMetadata(
-              r.day,
-              config.year,
-              config.monthNum,
-              config.holidays,
-              eventsMap
-            );
-            const comp = r.ppto > 0 ? (r.sales / r.ppto) * 100 : 0;
-            const conv =
-              hasSensor && r.traffic > 0 ? (r.tickets / r.traffic) * 100 : null;
-            const apf = r.tickets > 0 ? r.units / r.tickets : 0;
-            const ppf = r.tickets > 0 ? r.sales / r.tickets : 0;
-            const ppa = r.units > 0 ? r.sales / r.units : 0;
-            const debt = r.sales - r.ppto;
-            return {
-              ...r,
-              idx,
-              storeId: st.id,
-              canal: stCanal,
-              hasSensor,
-              storeName: config.storeNames[st.id] || st.name,
-              dateStr: meta.dateStr,
-              dayName: meta.dayName,
-              dayType: meta.dayType,
-              isHoliday: meta.isHoliday,
-              holidayName: meta.holidayName,
-              event: meta.event,
-              hasActivation: meta.hasActivation,
-              comp,
-              conv,
-              apf,
-              ppf,
-              ppa,
-              debt,
-            };
-          })
-          .filter(
-            (row) =>
-              row.day >= effectiveStartDay &&
-              row.day <= effectiveCutoffDay &&
-              matchesEventFilter(row, activationFilter)
+    const targetStores = visibleStores.filter(
+      (st) => storeTabFilter === 'ALL' || storeTabFilter === st.id
+    );
+    const minDay = storeDetailIsCutoffOnly ? effectiveCutoffDay : effectiveStartDay;
+    const maxDay = effectiveCutoffDay;
+
+    return targetStores.flatMap((st) => {
+      const stCanal = config.storeCanals?.[st.id] || st.canal;
+      return (records.stores[st.id] || [])
+        .map((r, idx) => {
+          const meta = getDayMetadata(
+            r.day,
+            config.year,
+            config.monthNum,
+            config.holidays,
+            eventsMap
           );
-      });
+          const comp = r.ppto > 0 ? (r.sales / r.ppto) * 100 : 0;
+          const conv = r.traffic > 0 ? (r.tickets / r.traffic) * 100 : null;
+          const apf = r.tickets > 0 ? r.units / r.tickets : 0;
+          const ppf = r.tickets > 0 ? r.sales / r.tickets : 0;
+          const ppa = r.units > 0 ? r.sales / r.units : 0;
+          const debt = r.sales - r.ppto;
+          return {
+            ...r,
+            idx,
+            storeId: st.id,
+            canal: stCanal,
+            leaderShort: getShortLeaderName(st.leader),
+            storeName: config.storeNames[st.id] || st.name,
+            dateStr: meta.dateStr,
+            dayName: meta.dayName,
+            dayType: meta.dayType,
+            isHoliday: meta.isHoliday,
+            holidayName: meta.holidayName,
+            event: meta.event,
+            hasActivation: meta.hasActivation,
+            comp,
+            conv,
+            apf,
+            ppf,
+            ppa,
+            debt,
+          };
+        })
+        .filter(
+          (row) =>
+            row.day >= minDay &&
+            row.day <= maxDay &&
+            matchesEventFilter(row, activationFilter)
+        );
+    });
   }, [
     visibleStores,
     storeTabFilter,
+    storeDetailIsCutoffOnly,
     records.stores,
     config,
     eventsMap,
@@ -2562,6 +3004,34 @@ export default function App() {
     effectiveCutoffDay,
   ]);
 
+  const paramsFilteredStores = useMemo(() => {
+    const q = paramsStoreSearch.trim().toLowerCase();
+    return activeCatalogStores.filter((st) => {
+      if (paramsLeaderFilter !== 'ALL' && st.leader !== paramsLeaderFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const nm = (config.storeNames?.[st.id] || st.name || '').toLowerCase();
+      return (
+        st.id.toLowerCase().includes(q) ||
+        nm.includes(q) ||
+        st.leader.toLowerCase().includes(q)
+      );
+    });
+  }, [activeCatalogStores, paramsLeaderFilter, paramsStoreSearch, config.storeNames]);
+
+  const whatsappFilteredStores = useMemo(() => {
+    const q = whatsappSearch.trim().toLowerCase();
+    return analytics.storesList.filter((st) => {
+      if (!q) return true;
+      return (
+        st.id.toLowerCase().includes(q) ||
+        st.name.toLowerCase().includes(q) ||
+        st.leader.toLowerCase().includes(q)
+      );
+    });
+  }, [analytics.storesList, whatsappSearch]);
+
   const semaforoSort = useSortableRows(analytics.levers);
   const weeklySort = useSortableRows(analytics.weeklySummary);
   const eventSort = useSortableRows(analytics.eventSummary);
@@ -2569,16 +3039,21 @@ export default function App() {
   const dayTypeSort = useSortableRows(analytics.dayTypeSummary);
   const capturaSort = useSortableRows(capturaStoreRows, 'day', 'asc');
   const storesSummarySort = useSortableRows(storesSummaryRanked, 'rank', 'asc');
+  const leadersSummarySort = useSortableRows(analytics.leadersSummary, 'sales', 'desc');
   const storeDetailSort = useSortableRows(storeDetailFlatRows);
   const leversDetailSort = useSortableRows(analytics.levers);
   const dailyLostSort = useSortableRows(analytics.daily, 'day', 'asc');
   const paramsCalendarSort = useSortableRows(analytics.dailyAll, 'day', 'asc');
 
   // ============================================================================
-  // HANDLERS DE EDICIÓN
+  // HANDLERS DE EDICIÓN (PROTEGIDOS POR CANDADO PIN)
   // ============================================================================
 
   const handleStoreCellEdit = (storeId, dayIdx, field, value) => {
+    if (!isAdminUnlocked) {
+      requireAdmin(() => {});
+      return;
+    }
     setRecords((prev) => {
       const copy = [...(prev.stores[storeId] || [])];
       copy[dayIdx] = {
@@ -2598,6 +3073,10 @@ export default function App() {
 
   const handleQuickSave = (e) => {
     e.preventDefault();
+    if (!isAdminUnlocked) {
+      requireAdmin(() => {});
+      return;
+    }
     setRecords((prev) => {
       const copy = [...(prev.stores[quickStore] || [])];
       copy[quickDay - 1] = {
@@ -2632,7 +3111,7 @@ export default function App() {
   const handleManualSyncClick = async () => {
     const ok = await forceSyncNow();
     if (ok) {
-      showToast('Base sincronizada correctamente con Firebase en todos los dispositivos.');
+      showToast('Base Nacional sincronizada correctamente con Firebase en todos los dispositivos.');
     } else {
       showToast(
         syncError?.short
@@ -2643,82 +3122,105 @@ export default function App() {
   };
 
   // ============================================================================
-  // BARRA DE FILTROS REUTILIZABLE (CANAL + TIENDA + ACTIVACIONES + DESDE/HASTA)
+  // BARRA DE FILTROS EN CASCADA (LÍDER + CIA/CANAL + TIENDA + ACTIVACIONES + FECHAS)
   // ============================================================================
 
-  const activeCanalTitle = CANAL_LABELS[canalFilter] || canalFilter;
-  const activeStoreTitleSuffix =
-    storeFilter !== 'ALL'
-      ? ` · ${config.storeNames[storeFilter] || storeFilter}`
-      : ` · ${activeCanalTitle}`;
-
-  const activeScopeLabel =
-    storeFilter === 'ALL'
-      ? `${activeCanalTitle} (${visibleStores.length} tiendas)`
-      : config.storeNames[storeFilter] || storeFilter;
+  const hasAnyScopeFilter =
+    leaderFilter !== 'ALL' ||
+    canalFilter !== 'ALL' ||
+    storeFilter !== 'ALL' ||
+    activationFilter !== 'ALL';
 
   const renderScopeFilterBar = () => (
     <div className="border-t border-slate-200 bg-slate-50">
+      {/* FILA 1: LÍDER / ZONA + CIA / CANAL */}
       <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
-        <div className="md:col-span-2 bg-[#0F172A] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
-          CANAL (FQ / Q):
+        <div className="md:col-span-2 bg-[#0F172A] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center gap-1.5 font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
+          <Users className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+          <span>LÍDER / ZONA:</span>
         </div>
-        <div className="md:col-span-3 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
+        <div className="md:col-span-5 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
+          <select
+            value={leaderFilter}
+            onChange={(e) => setLeaderFilter(e.target.value)}
+            className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
+          >
+            <option value="ALL">
+              Nacional · Todos los Líderes ({allLeadersList.length} grupos · {activeCatalogStores.length} tiendas)
+            </option>
+            {allLeadersList.map((ld) => {
+              const cnt = activeCatalogStores.filter((s) => s.leader === ld).length;
+              return (
+                <option key={ld} value={ld}>
+                  {ld === CLOSED_STORES_LEADER
+                    ? `🔒 ${ld} (${cnt})`
+                    : `${ld} (${cnt} tiendas)`}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        <div className="md:col-span-2 bg-[#1E293B] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
+          CIA / CANAL:
+        </div>
+        <div className="md:col-span-3 bg-sky-50 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
           <select
             value={canalFilter}
             onChange={(e) => setCanalFilter(e.target.value)}
             className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
           >
-            <option value="ALL">
-              Todos (FQ + Q · {activeCatalogStores.length} tiendas)
-            </option>
-            <option value="FQ">FQ · Franquicia Quest (Sin sensor tráfico)</option>
-            <option value="Q">Q · Quest (Con sensor tráfico)</option>
+            <option value="ALL">Todas (Cia 1 + Cia 2)</option>
+            <option value="CIA1">Cia 1 · Propias (Q + QST)</option>
+            <option value="CIA2">Cia 2 · Franquicias (FQ + FT)</option>
+            <option value="Q">Solo Q · Quest</option>
+            <option value="QST">Solo QST</option>
+            <option value="FQ">Solo FQ · Franquicia Quest</option>
+            <option value="FT">Solo FT · Franquicia QST</option>
           </select>
         </div>
+      </div>
 
+      {/* FILA 2: TIENDA + ACTIVACIONES */}
+      <div className="grid grid-cols-1 md:grid-cols-12 items-stretch border-t border-slate-200">
         <div className="md:col-span-2 bg-[#1E293B] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
           FILTRAR TIENDA:
         </div>
-        <div className="md:col-span-5 bg-sky-50 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
+        <div className="md:col-span-4 bg-white px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
           <select
             value={storeFilter}
             onChange={(e) => setStoreFilter(e.target.value)}
             className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
           >
             <option value="ALL">
-              Todas ({visibleStores.length} tiendas · {activeCanalTitle})
+              Todas ({visibleStores.length} tiendas en vista)
             </option>
             {visibleStores.map((st) => (
               <option key={st.id} value={st.id}>
-                [{config.storeCanals?.[st.id] || st.canal}]{' '}
-                {config.storeNames[st.id] || st.name}
+                [{st.canal}] {config.storeNames[st.id] || st.name}
               </option>
             ))}
           </select>
         </div>
-      </div>
 
-      {/* FILA 2: FILTRO DE ACTIVACIONES COMERCIALES */}
-      <div className="grid grid-cols-1 md:grid-cols-12 items-stretch border-t border-slate-200">
         <div className="md:col-span-2 bg-[#0D9488] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center gap-1.5 font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
           <Zap className="w-3.5 h-3.5 shrink-0" />
           <span>ACTIVACIONES:</span>
         </div>
-        <div className="md:col-span-7 bg-teal-50/70 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
+        <div className="md:col-span-4 bg-teal-50/70 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
           <select
             value={activationFilter}
             onChange={(e) => setActivationFilter(e.target.value)}
             className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
           >
             <option value="ALL">
-              Todos los días del rango ({analytics.daily.length} días)
+              Todos los días ({analytics.daily.length} días)
             </option>
             <option value="WITH_ACT">
-              ⚡ Solo días CON Activación ({analytics.activationComparison.con.dias} días)
+              ⚡ Solo CON Activación ({analytics.activationComparison.con.dias} días)
             </option>
             <option value="WITHOUT_ACT">
-              📅 Solo días SIN Activación / Base ({analytics.activationComparison.sin.dias} días)
+              📅 Solo SIN Activación / Base ({analytics.activationComparison.sin.dias} días)
             </option>
 
             {monthUniqueEvents.activations.length > 0 && (
@@ -2742,26 +3244,9 @@ export default function App() {
             )}
           </select>
         </div>
-
-        <div className="md:col-span-3 px-3 py-1.5 flex items-center justify-between gap-2 bg-white">
-          <span className="text-[11px] font-bold text-slate-700 truncate">
-            {activationFilter === 'ALL'
-              ? 'Sin filtro de evento'
-              : `Activo: ${getActivationFilterLabel()}`}
-          </span>
-          {activationFilter !== 'ALL' && (
-            <button
-              type="button"
-              onClick={() => setActivationFilter('ALL')}
-              className="px-2.5 py-1 rounded-md bg-teal-100 hover:bg-teal-200 text-teal-900 font-extrabold text-[11px] shrink-0 cursor-pointer"
-            >
-              Ver todos
-            </button>
-          )}
-        </div>
       </div>
 
-      {/* FILA 3: RANGO DE FECHAS DESDE — HASTA */}
+      {/* FILA 3: RANGO DE FECHAS DESDE — HASTA + BOTÓN LIMPIAR FILTROS */}
       <div className="grid grid-cols-1 md:grid-cols-12 items-stretch border-t border-slate-200">
         <div className="md:col-span-2 bg-[#334155] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center gap-1.5 font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
           <Calendar className="w-3.5 h-3.5 shrink-0" />
@@ -2823,18 +3308,34 @@ export default function App() {
         </div>
 
         <div className="md:col-span-3 px-3 py-1.5 flex items-center justify-between gap-2 bg-slate-50">
-          <span className="text-[11px] font-bold text-slate-700">
-            {effectiveCutoffDay - effectiveStartDay + 1} día(s) en vista
+          <span className="text-[11px] font-bold text-slate-700 truncate">
+            {effectiveCutoffDay - effectiveStartDay + 1} día(s) · {analytics.activeStores.length} PDV
           </span>
-          {effectiveStartDay > 1 && (
-            <button
-              type="button"
-              onClick={() => setStartDay(1)}
-              className="px-2 py-1 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-900 font-extrabold text-[11px] shrink-0 cursor-pointer"
-            >
-              Desde día 1
-            </button>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {effectiveStartDay > 1 && (
+              <button
+                type="button"
+                onClick={() => setStartDay(1)}
+                className="px-2 py-1 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-900 font-extrabold text-[11px] cursor-pointer"
+              >
+                Día 1
+              </button>
+            )}
+            {hasAnyScopeFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLeaderFilter('ALL');
+                  setCanalFilter('ALL');
+                  setStoreFilter('ALL');
+                  setActivationFilter('ALL');
+                }}
+                className="px-2 py-1 rounded-md bg-teal-100 hover:bg-teal-200 text-teal-900 font-extrabold text-[11px] cursor-pointer"
+              >
+                Ver Nacional
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -2876,7 +3377,7 @@ export default function App() {
               <div>
                 <span className="block text-slate-500">Conv.</span>
                 <strong className="text-slate-950">
-                  {analytics.hasTrafficScope ? fmtPct(con.conversion, 1) : 'N/A'}
+                  {con.traffic > 0 ? fmtPct(con.conversion, 1) : 'N/A'}
                 </strong>
               </div>
               <div>
@@ -2911,7 +3412,7 @@ export default function App() {
               <div>
                 <span className="block text-slate-500">Conv.</span>
                 <strong className="text-slate-950">
-                  {analytics.hasTrafficScope ? fmtPct(sin.conversion, 1) : 'N/A'}
+                  {sin.traffic > 0 ? fmtPct(sin.conversion, 1) : 'N/A'}
                 </strong>
               </div>
               <div>
@@ -2962,7 +3463,7 @@ export default function App() {
                 </strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-600 font-semibold">Conversión (Q):</span>
+                <span className="text-slate-600 font-semibold">Conversión (sensor):</span>
                 <strong
                   className={
                     deltas.conversionPts !== null
@@ -3039,7 +3540,7 @@ export default function App() {
     [analytics.daily, effectiveCutoffDay]
   );
 
-  // Reproductores individuales de avance mensual por gráfico (Opción 1)
+  // Reproductores individuales de avance mensual por gráfico
   const salesReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
   const convReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
   const apfReplay = useChartReplay(effectiveStartDay, effectiveCutoffDay, 380);
@@ -3113,9 +3614,8 @@ export default function App() {
 
   const sentStoresCount = useMemo(
     () =>
-      analytics.allStoresMetrics.filter((st) => Boolean(sentWhatsAppIds[st.id]))
-        .length,
-    [analytics.allStoresMetrics, sentWhatsAppIds]
+      analytics.storesList.filter((st) => Boolean(sentWhatsAppIds[st.id])).length,
+    [analytics.storesList, sentWhatsAppIds]
   );
 
   // ============================================================================
@@ -3148,6 +3648,81 @@ export default function App() {
         daysCount={daysCount}
         activationFilterLabel={getActivationFilterLabel()}
       />
+
+      {/* MODAL: CANDADO PIN DE ADMINISTRADOR */}
+      {pinModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4">
+          <form
+            onSubmit={handleSubmitPin}
+            className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2.5 rounded-xl bg-slate-900 text-teal-400">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-950 uppercase">
+                    Modo Administrador
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Ingresa el PIN para cargar Excel, editar o limpiar datos.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPinModalOpen(false);
+                  setPendingAdminAction(null);
+                }}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoFocus
+                value={pinInput}
+                onChange={(e) => {
+                  setPinInput(e.target.value);
+                  setPinError('');
+                }}
+                placeholder="Digita el PIN..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-center text-base font-black tracking-[0.35em] text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+              />
+              {pinError && (
+                <p className="text-xs font-bold text-[#E11D48] mt-1.5 text-center">
+                  {pinError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPinModalOpen(false);
+                  setPendingAdminAction(null);
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer"
+              >
+                Solo consulta
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-[#0D9488] hover:bg-teal-700 text-white cursor-pointer"
+              >
+                Desbloquear
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* MODAL DE CONFIRMACIÓN GENERAL (QUITAR TIENDAS EN PARÁMETROS) */}
       {confirmModal && (
@@ -3226,7 +3801,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* BARRA DE PROGRESO DE 3 PASOS */}
               <div className="grid grid-cols-3 gap-1.5 px-5 pt-3.5 bg-slate-50">
                 {[1, 2, 3].map((stepNum) => (
                   <div
@@ -3252,12 +3826,13 @@ export default function App() {
                           className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-bold text-slate-950 cursor-pointer"
                         >
                           <option value="ALL">
-                            Todas las tiendas ({activeCatalogStores.length} tiendas)
+                            {leaderFilter !== 'ALL'
+                              ? `Todas las tiendas de ${getShortLeaderName(leaderFilter)} (${visibleStores.length})`
+                              : `Todas las tiendas visibles (${visibleStores.length})`}
                           </option>
-                          {activeCatalogStores.map((st) => (
+                          {visibleStores.map((st) => (
                             <option key={st.id} value={st.id}>
-                              [{config.storeCanals?.[st.id] || st.canal}]{' '}
-                              {config.storeNames?.[st.id] || st.name}
+                              [{st.canal}] {config.storeNames?.[st.id] || st.name}
                             </option>
                           ))}
                         </select>
@@ -3372,11 +3947,11 @@ export default function App() {
                       Verifica que realmente quieres borrar las ventas registradas en:
                     </p>
                     <ul className="list-disc pl-5 space-y-1 font-bold text-slate-950">
-                      <li>Tienda: {storeTxt}</li>
+                      <li>Alcance: {storeTxt}</li>
                       <li>Fechas: {dateTxt}</li>
                     </ul>
                     <p className="text-xs text-slate-700 pt-1">
-                      Este cambio se sincronizará de inmediato con Firebase en todos tus dispositivos.
+                      Este cambio se sincronizará de inmediato con Firebase en todos los dispositivos.
                     </p>
                   </div>
                 )}
@@ -3464,7 +4039,7 @@ export default function App() {
         );
       })()}
 
-      {/* MODAL: CENTRO DE ENVÍO WHATSAPP (JEFE CLARA + CADA TIENDA PERSONALIZADA) */}
+      {/* MODAL: CENTRO DE ENVÍO WHATSAPP (EJECUTIVO + TIENDAS EN VISTA CON BUSCADOR) */}
       {whatsappModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-4">
           <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
@@ -3478,7 +4053,7 @@ export default function App() {
                     Centro de Envío WhatsApp · {dateRangeLabel}
                   </h3>
                   <p className="text-[11px] sm:text-xs text-slate-300">
-                    Envía en 1 clic el informe directivo Top 3 a {config.managerName || 'Clara'} y el reporte personalizado a cada tienda.
+                    Envía el informe directivo de {activeScopeLabel} a {config.managerName || 'Clara'} o el reporte puntual a cada tienda.
                   </p>
                 </div>
               </div>
@@ -3491,7 +4066,6 @@ export default function App() {
             </div>
 
             <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
-              {/* TARJETA DIRECTA PARA JEFE / CLARA */}
               <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -3517,7 +4091,7 @@ export default function App() {
                 </div>
 
                 <p className="text-xs text-slate-700">
-                  Reporte directivo resumido ({activeScopeLabel}): cumplimiento, variación vs año anterior, <strong>Venta Perdida Real</strong> y los 4 bloques <strong>Top 3</strong> (mejor/menor cumplimiento, mayor decrecimiento y mayor oportunidad por indicador).
+                  Reporte directivo de <strong>{activeScopeLabel}</strong>: cumplimiento, variación vs año anterior, <strong>Venta Perdida Real</strong> y bloques <strong>Top 3</strong>.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -3563,12 +4137,10 @@ export default function App() {
                 </div>
               </div>
 
-              {/* LISTADO DE ENVÍO INDIVIDUAL POR TIENDA */}
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-extrabold uppercase text-slate-950">
-                    Reporte personalizado por tienda ({sentStoresCount}/
-                    {analytics.allStoresMetrics.length} enviadas)
+                    Tiendas en vista ({sentStoresCount}/{analytics.storesList.length} enviadas)
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -3593,8 +4165,20 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
-                  {analytics.allStoresMetrics.map((st) => {
+                {/* Buscador rápido para localizar cualquier tienda nacional */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={whatsappSearch}
+                    onChange={(e) => setWhatsappSearch(e.target.value)}
+                    placeholder="Buscar tienda por código, ciudad o líder (ej. Q039, Arauca, Tulia)..."
+                    className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden max-h-[360px] overflow-y-auto">
+                  {whatsappFilteredStores.map((st) => {
                     const isSent = Boolean(sentWhatsAppIds[st.id]);
                     const hasPhone = Boolean(normalizeWhatsAppPhone(st.phone));
                     return (
@@ -3611,6 +4195,9 @@ export default function App() {
                             </span>
                             <span className="font-extrabold text-xs sm:text-sm text-slate-950 truncate">
                               {st.name}
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-500">
+                              · {st.leaderShort}
                             </span>
                             {isSent && (
                               <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
@@ -3644,7 +4231,6 @@ export default function App() {
                               )
                             }
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold cursor-pointer"
-                            title="Copiar mensaje de esta tienda"
                           >
                             {copiedKey === st.id ? (
                               <Check className="w-3.5 h-3.5 text-[#059669]" />
@@ -3694,17 +4280,17 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE CARGUE MASIVO DESDE EXCEL (INFORME DIARIO 2026 + MATRIZ MENSUAL) */}
+      {/* MODAL DE CARGUE MASIVO DESDE EXCEL (4 MODOS NACIONALES) */}
       {bulkModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-4">
           <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
             <div className="bg-[#0F172A] text-white px-5 py-4 flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
-                  Cargue Masivo desde Excel · {activeMonthName} {config.year} ({daysCount} días)
+                  Cargue Masivo Nacional (Excel) · {activeMonthName} {config.year} ({daysCount} días)
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Pega tu "Informe de ventas diario.xlsx" para cargar Ventas 2026 al instante, o usa la Matriz Mensual para todo el mes.
+                  Actualiza en segundos las {activeCatalogStores.length} tiendas del país: Ventas Diarias, Tráfico Masivo o Tabla Dinámica de Presupuesto.
                 </p>
               </div>
               <button
@@ -3715,45 +4301,40 @@ export default function App() {
               </button>
             </div>
 
-            {/* SELECTOR DE MODO */}
-            <div className="px-5 pt-3.5 pb-2 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setBulkMode('daily_report');
-                  setBulkRawText('');
-                }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                  bulkMode === 'daily_report'
-                    ? 'bg-[#0D9488] text-white shadow-xs'
-                    : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-100'
-                }`}
-              >
-                1. Informe de Ventas Diario 2026 (Formato Excel)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setBulkMode('matrix');
-                  setBulkRawText('');
-                }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                  bulkMode === 'matrix'
-                    ? 'bg-[#0F172A] text-white shadow-xs'
-                    : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-100'
-                }`}
-              >
-                2. Matriz Mensual (Tiendas × Días 1 al {daysCount})
-              </button>
+            {/* SELECTOR DE 4 MODOS */}
+            <div className="px-5 pt-3.5 pb-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-1.5">
+              {[
+                { id: 'daily_report', label: '1. Ventas Diario (Excel)' },
+                { id: 'traffic_report', label: '2. Tráfico Masivo (Entradas)' },
+                { id: 'pivot_budget', label: '3. Ppto Nacional (Tabla Dinámica)' },
+                { id: 'matrix', label: `4. Matriz Mensual (1-${daysCount})` },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setBulkMode(m.id);
+                    setBulkRawText('');
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                    bulkMode === m.id
+                      ? 'bg-[#0D9488] text-white shadow-xs'
+                      : 'bg-white text-slate-800 border border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto">
-              {bulkMode === 'daily_report' ? (
+              {/* MODO 1: INFORME DE VENTAS DIARIO */}
+              {bulkMode === 'daily_report' && (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end bg-teal-50/50 border border-teal-200 rounded-xl p-3.5">
                     <div className="sm:col-span-4">
                       <label className="block text-xs font-extrabold text-slate-950 mb-1">
-                        ¿A qué día de {activeMonthName} {config.year} corresponde el informe?
+                        ¿A qué día de {activeMonthName} {config.year} corresponde?
                       </label>
                       <select
                         value={bulkTargetDay}
@@ -3780,7 +4361,7 @@ export default function App() {
 
                     <div className="sm:col-span-8 flex flex-col gap-1.5 text-xs font-semibold text-slate-900">
                       <div className="text-[11px] font-extrabold text-teal-900 uppercase">
-                        Se cargan automático: Venta 2026 + Unidades 2026 + Facturas 2026
+                        Carga automática: Venta + Unidades + Facturas (todas las tiendas del archivo)
                       </div>
                       <label className="inline-flex items-center gap-2 cursor-pointer">
                         <input
@@ -3790,7 +4371,7 @@ export default function App() {
                           className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                         />
                         <span>
-                          Incluir también <strong>Año Anterior (Venta LY, Unidades LY y Facturas LY)</strong> del mismo informe
+                          Incluir <strong>Año Anterior (Venta LY, Unidades LY y Facturas LY)</strong>
                         </span>
                       </label>
                       <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -3801,7 +4382,7 @@ export default function App() {
                           className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                         />
                         <span>
-                          Sobrescribir también <strong>Ppto del día</strong> con la columna "Ppto (Año actual)"
+                          Sobrescribir también <strong>Ppto del día</strong> con la columna del informe
                         </span>
                       </label>
                     </div>
@@ -3809,13 +4390,13 @@ export default function App() {
 
                   <div>
                     <label className="block text-xs font-bold text-slate-950 mb-1">
-                      Abre tu archivo "Informe de ventas diario.xlsx" → selecciona todo (`Ctrl + A`) → copia (`Ctrl + C`) → pega aquí (`Ctrl + V`):
+                      Copia (`Ctrl + C`) de tu Informe de ventas diario y pega aquí (`Ctrl + V`):
                     </label>
                     <textarea
                       rows={6}
                       value={bulkRawText}
                       onChange={(e) => setBulkRawText(e.target.value)}
-                      placeholder={`Pega aquí las filas de tu Excel (con o sin encabezado):\nFQ93 - Sogamoso - Boyacá\t17743300\t15303867\t...\nQ155 - Bogota - CC Outlet las Americas\t35791339\t45728785\t...`}
+                      placeholder={`Q039 - Cali - Cc Unico 2\t...\nFQ93 - Sogamoso - Boyacá\t...`}
                       className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                     />
                   </div>
@@ -3834,13 +4415,13 @@ export default function App() {
                             <div className="font-extrabold text-[#059669] flex items-center gap-1.5">
                               <CheckCircle2 className="w-4 h-4" />
                               <span>
-                                Lectura exitosa: {dailyReportPreview.matchedRows.length} tiendas reconocidas para el día{' '}
+                                {dailyReportPreview.matchedRows.length} tiendas reconocidas para el{' '}
                                 {String(bulkTargetDay).padStart(2, '0')}/
                                 {String(config.monthNum).padStart(2, '0')}/{config.year}
                               </span>
                             </div>
                             <div className="text-[11px] font-extrabold text-slate-950">
-                              Venta 2026: {fmtCOP(dailyReportPreview.totals.sales)} · Unds:{' '}
+                              Venta: {fmtCOP(dailyReportPreview.totals.sales)} · Unds:{' '}
                               {fmtInt(dailyReportPreview.totals.units)} · Fact:{' '}
                               {fmtInt(dailyReportPreview.totals.tickets)}
                             </div>
@@ -3850,20 +4431,17 @@ export default function App() {
                             <table className="w-full text-[11px] border-collapse">
                               <thead className="sticky top-0 bg-slate-100 text-slate-950 font-extrabold border-b border-slate-200">
                                 <tr>
-                                  <th className="py-1.5 px-2 text-left">Tienda (App)</th>
-                                  <th className="py-1.5 px-2 text-right">Venta 2026</th>
+                                  <th className="py-1.5 px-2 text-left">Tienda</th>
+                                  <th className="py-1.5 px-2 text-right">Venta</th>
                                   <th className="py-1.5 px-2 text-right">Unds</th>
                                   <th className="py-1.5 px-2 text-right">Fact.</th>
                                   {bulkDailyIncludeLY && (
                                     <th className="py-1.5 px-2 text-right">Venta LY</th>
                                   )}
-                                  {bulkDailyIncludePpto && (
-                                    <th className="py-1.5 px-2 text-right">Ppto</th>
-                                  )}
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
-                                {dailyReportPreview.matchedRows.map((row) => (
+                                {dailyReportPreview.matchedRows.slice(0, 60).map((row) => (
                                   <tr key={row.storeId}>
                                     <td className="py-1 px-2 font-bold text-slate-950 whitespace-nowrap">
                                       {row.storeName}
@@ -3882,11 +4460,6 @@ export default function App() {
                                         {fmtCOP(row.salesLY)}
                                       </td>
                                     )}
-                                    {bulkDailyIncludePpto && (
-                                      <td className="py-1 px-2 text-right text-slate-700 whitespace-nowrap">
-                                        {fmtCOP(row.ppto)}
-                                      </td>
-                                    )}
                                   </tr>
                                 ))}
                               </tbody>
@@ -3895,8 +4468,8 @@ export default function App() {
 
                           {dailyReportPreview.unmatchedLabels?.length > 0 && (
                             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-[11px]">
-                              <strong>No emparejadas ({dailyReportPreview.unmatchedLabels.length}):</strong>{' '}
-                              {dailyReportPreview.unmatchedLabels.join(', ')}. Verifica que su código exista en Parámetros.
+                              <strong>Omitidas / No emparejadas ({dailyReportPreview.unmatchedLabels.length}):</strong>{' '}
+                              {dailyReportPreview.unmatchedLabels.slice(0, 12).join(', ')}
                             </div>
                           )}
                         </>
@@ -3906,7 +4479,190 @@ export default function App() {
                     </div>
                   )}
                 </>
-              ) : (
+              )}
+
+              {/* MODO 2: TRÁFICO MASIVO (Fecha | Tienda | Codigo Tienda | Entradas | Venta | Facturas | Articulos) */}
+              {bulkMode === 'traffic_report' && (
+                <>
+                  <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3.5 space-y-2 text-xs text-slate-900">
+                    <div className="font-extrabold text-slate-950 uppercase">
+                      Cargue Masivo de Tráfico (1 día o varios días a la vez)
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">
+                      Copia directamente las columnas de tu reporte: <strong>Fecha · Tienda · Codigo Tienda · Entradas · Venta · Facturas · Articulos</strong>. La app lee la columna <strong>Fecha</strong> y asigna las <strong>Entradas</strong> automáticamente a cada tienda y día de <strong>{activeMonthName} {config.year}</strong>.
+                    </p>
+                    <label className="inline-flex items-center gap-2 font-bold text-slate-950 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={bulkTrafficIncludeSales}
+                        onChange={(e) => setBulkTrafficIncludeSales(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                      />
+                      <span>
+                        Actualizar también <strong>Venta, Facturas y Artículos</strong> desde este mismo archivo de tráfico (por defecto solo carga <strong>Entradas</strong> para no pisar tu informe oficial de ventas).
+                      </span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-950 mb-1">
+                      Pega aquí tu tabla de tráfico (`Ctrl + V`):
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={bulkRawText}
+                      onChange={(e) => setBulkRawText(e.target.value)}
+                      placeholder={`Fecha\tTienda\tCodigo Tienda\tEntradas\tVenta\tFacturas\tArticulos\n20/12/2026\tQ039 - Cali - Cc Unico 2\tQ039\t5648\t118329252\t706\t1497`}
+                      className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    />
+                  </div>
+
+                  {bulkRawText.trim().length > 0 && trafficReportPreview && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs space-y-3 ${
+                        trafficReportPreview.ok
+                          ? 'bg-emerald-50/70 border-emerald-200 text-slate-950'
+                          : 'bg-rose-50 border-rose-200 text-[#E11D48]'
+                      }`}
+                    >
+                      {trafficReportPreview.ok ? (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-extrabold text-[#059669] flex items-center gap-1.5">
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>
+                                {trafficReportPreview.matchedRows.length} registros ·{' '}
+                                {trafficReportPreview.storesUpdatedCount} tiendas · Día(s):{' '}
+                                {trafficReportPreview.daysDetected.join(', ')}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-extrabold text-slate-950">
+                              Total Entradas: {fmtInt(trafficReportPreview.totalEntradas)}
+                            </div>
+                          </div>
+
+                          <div className="overflow-x-auto max-h-48 rounded-lg border border-emerald-200 bg-white">
+                            <table className="w-full text-[11px] border-collapse">
+                              <thead className="sticky top-0 bg-slate-100 text-slate-950 font-extrabold border-b border-slate-200">
+                                <tr>
+                                  <th className="py-1.5 px-2 text-center">Fecha</th>
+                                  <th className="py-1.5 px-2 text-left">Tienda</th>
+                                  <th className="py-1.5 px-2 text-right">Entradas</th>
+                                  {bulkTrafficIncludeSales && (
+                                    <>
+                                      <th className="py-1.5 px-2 text-right">Venta</th>
+                                      <th className="py-1.5 px-2 text-right">Fact.</th>
+                                      <th className="py-1.5 px-2 text-right">Unds</th>
+                                    </>
+                                  )}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {trafficReportPreview.matchedRows.slice(0, 60).map((r, i) => (
+                                  <tr key={`${r.storeId}-${r.day}-${i}`}>
+                                    <td className="py-1 px-2 text-center font-bold text-slate-700 whitespace-nowrap">
+                                      {r.dateStr}
+                                    </td>
+                                    <td className="py-1 px-2 font-bold text-slate-950 whitespace-nowrap">
+                                      {r.storeName}
+                                    </td>
+                                    <td className="py-1 px-2 text-right font-extrabold text-[#0D9488]">
+                                      {fmtInt(r.traffic)}
+                                    </td>
+                                    {bulkTrafficIncludeSales && (
+                                      <>
+                                        <td className="py-1 px-2 text-right whitespace-nowrap">
+                                          {fmtCOP(r.sales)}
+                                        </td>
+                                        <td className="py-1 px-2 text-right">{fmtInt(r.tickets)}</td>
+                                        <td className="py-1 px-2 text-right">{fmtInt(r.units)}</td>
+                                      </>
+                                    )}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+
+                          {trafficReportPreview.unmatchedLabels?.length > 0 && (
+                            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-[11px]">
+                              <strong>Omitidas (carpas / móviles / no catalogadas — {trafficReportPreview.unmatchedLabels.length}):</strong>{' '}
+                              {trafficReportPreview.unmatchedLabels.slice(0, 10).join(', ')}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="font-bold">{trafficReportPreview.error}</div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* MODO 3: PRESUPUESTO NACIONAL DESDE TABLA DINÁMICA */}
+              {bulkMode === 'pivot_budget' && (
+                <>
+                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3.5 space-y-1.5 text-xs text-slate-900">
+                    <div className="font-extrabold text-indigo-950 uppercase">
+                      Cargue Directo de Tabla Dinámica Nacional (Ppto + Líderes + Cia)
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">
+                      Copia toda tu tabla dinámica de Excel (<strong>Lider · cia · co · Desc C.O. · 2026-12-01 ... 2026-12-31</strong>) sin borrar los subtotales. La app ignora automáticamente <em>Total 1</em>, <em>Total 2</em> y <em>Total general</em>, actualiza los líderes/tiendas y carga los {daysCount} días de presupuesto de una sola vez.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-950 mb-1">
+                      Pega aquí tu tabla dinámica completa (`Ctrl + V`):
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={bulkRawText}
+                      onChange={(e) => setBulkRawText(e.target.value)}
+                      placeholder={`Lider\tcia\tco\tDesc C.O.\t2026-12-01\t2026-12-02...\nFLOREZ PEÑA FREDY FABIAN\t1\t129\tQ129-Bogota-cc plaza de las americas\t$ 5.862.670...`}
+                      className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  {bulkRawText.trim().length > 0 && pivotBudgetPreview && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs space-y-2.5 ${
+                        pivotBudgetPreview.ok
+                          ? 'bg-emerald-50/70 border-emerald-200 text-slate-950'
+                          : 'bg-rose-50 border-rose-200 text-[#E11D48]'
+                      }`}
+                    >
+                      {pivotBudgetPreview.ok ? (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-extrabold text-[#059669] flex items-center gap-1.5">
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>
+                                {pivotBudgetPreview.parsedStores.length} tiendas ·{' '}
+                                {pivotBudgetPreview.leadersCount} líderes ·{' '}
+                                {pivotBudgetPreview.daysDetected} días detectados
+                              </span>
+                            </div>
+                            <div className="font-black text-slate-950">
+                              Total Ppto Mes: {fmtCOP(pivotBudgetPreview.totalBudget)}
+                            </div>
+                          </div>
+                          {pivotBudgetPreview.newStoresCount > 0 && (
+                            <div className="text-[11px] font-bold text-indigo-900">
+                              Se agregarán {pivotBudgetPreview.newStoresCount} tienda(s) nueva(s) automáticamente al maestro.
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="font-bold">{pivotBudgetPreview.error}</div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* MODO 4: MATRIZ MENSUAL */}
+              {bulkMode === 'matrix' && (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                     <div>
@@ -3922,11 +4678,11 @@ export default function App() {
                         <option value="sales">2. Ventas 2026 ($)</option>
                         <option value="units">3. Unidades 2026 (#)</option>
                         <option value="tickets">4. Facturas 2026 (#)</option>
-                        <option value="traffic">5. Tráfico 2026 (# · Solo Q)</option>
+                        <option value="traffic">5. Tráfico 2026 (#)</option>
                         <option value="salesLY">6. Venta Año Pasado LY ($)</option>
                         <option value="unitsLY">7. Unidades Año Pasado LY (#)</option>
                         <option value="ticketsLY">8. Facturas Año Pasado LY (#)</option>
-                        <option value="trafficLY">9. Tráfico Año Pasado LY (# · Solo Q)</option>
+                        <option value="trafficLY">9. Tráfico Año Pasado LY (#)</option>
                       </select>
                     </div>
 
@@ -3937,7 +4693,7 @@ export default function App() {
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-950 border border-slate-300 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Descargar Plantilla Excel ({daysCount} días)</span>
+                        <span>Descargar Plantilla ({visibleStores.length} tiendas)</span>
                       </button>
                     </div>
                   </div>
@@ -3947,10 +4703,10 @@ export default function App() {
                       Pega aquí las celdas copiadas desde Excel (`Ctrl + V`):
                     </label>
                     <textarea
-                      rows={8}
+                      rows={6}
                       value={bulkRawText}
                       onChange={(e) => setBulkRawText(e.target.value)}
-                      placeholder={`Ejemplo:\nFQ043\t3.450.000\t3.820.000\t2.950.000...\nQ155\t4.600.000\t4.350.000\t3.780.000...`}
+                      placeholder={`Q129\t5862670\t1879569...\nFQ043\t6557795\t6976530...`}
                       className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
                     />
                   </div>
@@ -3979,9 +4735,6 @@ export default function App() {
                                 : fmtInt(bulkPreview.totalAmount)}
                             </strong>
                           </div>
-                          <div className="text-[11px] text-slate-700">
-                            Tiendas: {bulkPreview.matchedStores.join(', ')}
-                          </div>
                         </div>
                       ) : (
                         <div className="font-bold">{bulkPreview.error}</div>
@@ -4005,6 +4758,10 @@ export default function App() {
                 disabled={
                   bulkMode === 'daily_report'
                     ? !dailyReportPreview?.ok
+                    : bulkMode === 'traffic_report'
+                    ? !trafficReportPreview?.ok
+                    : bulkMode === 'pivot_budget'
+                    ? !pivotBudgetPreview?.ok
                     : !bulkPreview?.ok
                 }
                 onClick={handleApplyBulkUpload}
@@ -4015,7 +4772,11 @@ export default function App() {
                       2,
                       '0'
                     )}/${String(config.monthNum).padStart(2, '0')}/${config.year}`
-                  : `Aplicar a la base de ${activeMonthName} ${config.year}`}
+                  : bulkMode === 'traffic_report'
+                  ? `Cargar Tráfico (${trafficReportPreview?.storesUpdatedCount || 0} tiendas)`
+                  : bulkMode === 'pivot_budget'
+                  ? `Cargar Ppto Nacional (${pivotBudgetPreview?.parsedStores?.length || 0} tiendas)`
+                  : `Aplicar a ${activeMonthName} ${config.year}`}
               </button>
             </div>
           </div>
@@ -4023,7 +4784,7 @@ export default function App() {
       )}
 
       {/* ======================================================================
-          BARRA SUPERIOR LIMPIA (MES/AÑO + NUBE | CARGUE EXCEL + LIMPIAR + CARPETA)
+          BARRA SUPERIOR LIMPIA (MES/AÑO + NUBE | CANDADO PIN + EXCEL + LIMPIAR + CARPETA)
          ====================================================================== */}
       <div className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-xs">
         <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6">
@@ -4074,7 +4835,7 @@ export default function App() {
                 title={
                   syncError?.detail
                     ? `${syncError.short}: ${syncError.detail}`
-                    : 'Conectado en tiempo real con Firebase Firestore. Clic para verificar.'
+                    : 'Conectado en tiempo real con Firebase Firestore (Colección Nacional). Clic para verificar.'
                 }
                 className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer shrink-0 ${
                   syncStatus === 'synced'
@@ -4122,16 +4883,46 @@ export default function App() {
               </button>
             </div>
 
-            {/* DERECHA: CARGUE EXCEL + LIMPIAR BLINDADO + CARPETA DE RESPALDOS */}
+            {/* DERECHA: CANDADO PIN + CARGUE EXCEL + LIMPIAR + CARPETA */}
             <div className="flex items-center gap-1.5 relative">
               <button
                 type="button"
                 onClick={() => {
+                  if (isAdminUnlocked) handleLockAdmin();
+                  else requireAdmin(() => {});
+                }}
+                title={
+                  isAdminUnlocked
+                    ? 'Modo Administrador activo (clic para volver a Modo Consulta)'
+                    : 'Modo Consulta (clic para desbloquear edición con PIN)'
+                }
+                className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                  isAdminUnlocked
+                    ? 'bg-emerald-50 text-[#059669] border-emerald-300 hover:bg-emerald-100'
+                    : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                }`}
+              >
+                {isAdminUnlocked ? (
+                  <>
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Admin</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Consulta</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setFilesMenuOpen(false);
-                  setBulkModalOpen(true);
+                  requireAdmin(() => setBulkModalOpen(true));
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
-                title="Cargar Ventas 2026, Presupuesto o Año Pasado desde Excel"
+                title="Cargue Masivo: Ventas Diario, Tráfico Masivo, Ppto Tabla Dinámica o Matriz"
               >
                 <FileUp className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Cargue Masivo (Excel)</span>
@@ -4162,7 +4953,7 @@ export default function App() {
               </button>
 
               {filesMenuOpen && (
-                <div className="absolute right-0 top-10 w-52 bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 z-50 text-xs font-bold text-slate-900">
+                <div className="absolute right-0 top-10 w-56 bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 z-50 text-xs font-bold text-slate-900">
                   <div className="px-3.5 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100">
                     Archivos y Respaldos
                   </div>
@@ -4186,7 +4977,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setFilesMenuOpen(false);
-                      fileInputRef.current?.click();
+                      requireAdmin(() => fileInputRef.current?.click());
                     }}
                     className="w-full px-3.5 py-2.5 text-left flex items-center gap-2 hover:bg-slate-50 cursor-pointer"
                   >
@@ -4288,7 +5079,7 @@ export default function App() {
       {/* CONTENEDOR CENTRAL */}
       <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 mt-3 sm:mt-4">
         {/* ====================================================================
-            PESTAÑA 1: DASHBOARD EJECUTIVO
+            PESTAÑA 1: DASHBOARD EJECUTIVO NACIONAL / LÍDER / TIENDA
            ==================================================================== */}
         {activeTab === 'dashboard' && (
           <div className="space-y-4 sm:space-y-5">
@@ -4305,7 +5096,7 @@ export default function App() {
                   <span className="font-bold text-white">
                     {activeMonthName} {config.year}
                   </span>{' '}
-                  · Líder: <span className="font-semibold text-white">{config.leader}</span> ·
+                  · Alcance: <span className="font-semibold text-white">{activeScopeLabel}</span> ·
                   Rango: <span className="font-bold text-sky-300">{dateRangeLabel}</span>
                 </div>
 
@@ -4347,7 +5138,7 @@ export default function App() {
               >
                 <span>
                   {analytics.warnings.length === 0
-                    ? 'Controles: OK (FQ sin tráfico admitido)'
+                    ? `Controles: OK (${analytics.activeStores.length} tiendas · Conversión calculada solo sobre PDV con entradas > 0)`
                     : `Controles: ${analytics.warnings.length} alerta(s) de captura`}
                 </span>
                 <span className="text-[10.5px] sm:text-[11px] font-semibold text-slate-950">
@@ -4442,7 +5233,7 @@ export default function App() {
                 <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
                   {analytics.hasTrafficScope
                     ? 'Neto Conv. + APF + PPF'
-                    : 'Neto APF + PPF (FQ)'}
+                    : 'Neto APF + PPF'}
                 </div>
               </div>
 
@@ -4473,21 +5264,21 @@ export default function App() {
             <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
               <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  CONVERSIÓN {canalFilter === 'ALL' && storeFilter === 'ALL' ? '(Q)' : ''}
+                  CONVERSIÓN (SENSOR)
                 </div>
                 <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {analytics.hasTrafficScope ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
+                  {analytics.cumTrafficCutoff > 0
+                    ? fmtPct(analytics.cumConversion, 1)
+                    : 'N/A'}
                 </div>
                 <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
-                  {!analytics.hasTrafficScope ? (
-                    <span className="text-slate-600">FQ sin sensor</span>
-                  ) : analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
+                  {analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
                     <span className={getSignedTextColor(analytics.impactConv)}>
                       {analytics.impactConv < 0 ? '▼ ' : '▲ '}
                       {fmtMillions(analytics.impactConv, 2, true)}
                     </span>
                   ) : (
-                    <span className="text-slate-950">
+                    <span className="text-slate-600">
                       Meta: {fmtPct(config.targetConversion, 1)}
                     </span>
                   )}
@@ -4552,12 +5343,12 @@ export default function App() {
                   TRÁFICO RANGO
                 </div>
                 <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {analytics.hasTrafficScope
+                  {analytics.cumTrafficCutoff > 0
                     ? fmtInt(analytics.cumTrafficCutoff, true)
-                    : 'N/A'}
+                    : '0'}
                 </div>
                 <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
-                  {analytics.hasTrafficScope ? 'Visitas (Q)' : 'Sin sensor FQ'}
+                  Entradas cargadas
                 </div>
               </div>
 
@@ -4601,7 +5392,7 @@ export default function App() {
                       margin={{
                         top: isMobile ? 14 : 28,
                         right: isMobile ? 10 : 20,
-                        left: isMobile ? -4 : 8,
+                        left: isMobile ? -4 : 12,
                         bottom: 12,
                       }}
                     >
@@ -4633,7 +5424,7 @@ export default function App() {
                           fontSize: isMobile ? 10 : 11,
                           fontWeight: 600,
                         }}
-                        width={isMobile ? 44 : 54}
+                        width={isMobile ? 48 : 62}
                       />
                       <Tooltip
                         formatter={(val, name) => [fmtCOP(val), name]}
@@ -4689,7 +5480,7 @@ export default function App() {
                             position="top"
                             offset={8}
                             formatter={(v) =>
-                              v && v > 0 ? `${(v / 1_000_000).toFixed(1)}` : ''
+                              v && v > 0 ? `${(v / 1_000_000).toFixed(0)}` : ''
                             }
                             style={{ fill: '#0F172A', fontSize: 10, fontWeight: 800 }}
                           />
@@ -4716,7 +5507,7 @@ export default function App() {
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={analytics.weeklySummary}
-                        margin={{ top: 24, right: 12, left: isMobile ? -6 : 4, bottom: 12 }}
+                        margin={{ top: 24, right: 12, left: isMobile ? -4 : 8, bottom: 12 }}
                         barGap={6}
                       >
                         <defs>
@@ -4746,7 +5537,7 @@ export default function App() {
                             fontSize: isMobile ? 10 : 11,
                             fontWeight: 600,
                           }}
-                          width={isMobile ? 44 : 50}
+                          width={isMobile ? 48 : 58}
                         />
                         <Tooltip
                           formatter={(val, name) => [`$${Number(val).toFixed(1)}M`, name]}
@@ -4765,8 +5556,8 @@ export default function App() {
                               dataKey="pptoM"
                               position="top"
                               offset={6}
-                              formatter={(v) => (v > 0 ? `$${v}M` : '')}
-                              style={{ fill: '#09090B', fontSize: 10.5, fontWeight: 700 }}
+                              formatter={(v) => (v > 0 ? `$${Math.round(v)}M` : '')}
+                              style={{ fill: '#09090B', fontSize: 10, fontWeight: 700 }}
                             />
                           )}
                         </Bar>
@@ -4781,10 +5572,10 @@ export default function App() {
                             dataKey="salesM"
                             position="top"
                             offset={5}
-                            formatter={(v) => (v > 0 ? `$${v}M` : '')}
+                            formatter={(v) => (v > 0 ? `$${Math.round(v)}M` : '')}
                             style={{
                               fill: '#0284C7',
-                              fontSize: isMobile ? 9.5 : 11,
+                              fontSize: isMobile ? 9.5 : 10.5,
                               fontWeight: 800,
                             }}
                           />
@@ -4794,7 +5585,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* PPTO VS VENTA POR ACTIVACIÓN / EVENTO ($M) — TODAS LAS ETIQUETAS Y NOMBRES LIMPIOS */}
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-1">
                     Ppto vs Venta por activación / evento ($M)
@@ -4803,7 +5593,7 @@ export default function App() {
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={analytics.eventSummary}
-                        margin={{ top: 10, right: 16, left: isMobile ? -4 : 8, bottom: 18 }}
+                        margin={{ top: 10, right: 16, left: isMobile ? -4 : 10, bottom: 18 }}
                         barGap={10}
                         barCategoryGap="24%"
                       >
@@ -4833,7 +5623,7 @@ export default function App() {
                             fontSize: isMobile ? 10 : 11,
                             fontWeight: 600,
                           }}
-                          width={isMobile ? 44 : 52}
+                          width={isMobile ? 48 : 58}
                         />
                         <Tooltip
                           formatter={(val, name) => [`$${Number(val).toFixed(1)}M`, name]}
@@ -4856,10 +5646,10 @@ export default function App() {
                             dataKey="pptoM"
                             position="top"
                             offset={6}
-                            formatter={(v) => (v > 0 ? `$${v}M` : '')}
+                            formatter={(v) => (v > 0 ? `$${Math.round(v)}M` : '')}
                             style={{
                               fill: '#475569',
-                              fontSize: isMobile ? 9.5 : 11,
+                              fontSize: isMobile ? 9.5 : 10.5,
                               fontWeight: 800,
                             }}
                           />
@@ -4875,10 +5665,10 @@ export default function App() {
                             dataKey="salesM"
                             position="top"
                             offset={6}
-                            formatter={(v) => (v > 0 ? `$${v}M` : '')}
+                            formatter={(v) => (v > 0 ? `$${Math.round(v)}M` : '')}
                             style={{
                               fill: '#0D9488',
-                              fontSize: isMobile ? 9.5 : 11,
+                              fontSize: isMobile ? 9.5 : 10.5,
                               fontWeight: 800,
                             }}
                           />
@@ -4897,20 +5687,19 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 gap-4">
-                {/* 1. CONVERSIÓN (%) */}
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
                         Tendencia diaria: Conversión (%)
                       </h3>
-                      {!analytics.hasTrafficScope && (
+                      {analytics.cumTrafficCutoff === 0 && (
                         <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
-                          FQ sin sensor de tráfico
+                          Carga el reporte de Tráfico Masivo para activar
                         </span>
                       )}
                     </div>
-                    {analytics.hasTrafficScope && (
+                    {analytics.cumTrafficCutoff > 0 && (
                       <ChartReplayButton
                         replay={convReplay}
                         monthShort={activeMonthShort}
@@ -4991,7 +5780,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 2. APF */}
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
@@ -5075,7 +5863,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 3. PPF */}
                 <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
@@ -5167,7 +5954,7 @@ export default function App() {
             {/* VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO */}
             <div className="space-y-2.5 sm:space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO DE ZONA
+                VENTA PERDIDA REAL POR PALANCA Y SEMÁFORO
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -5191,7 +5978,7 @@ export default function App() {
                           val: Number((analytics.impactAPF / 1_000_000).toFixed(2)),
                         },
                         {
-                          name: analytics.hasTrafficScope ? 'Conv. (Q)' : 'Conv. N/A',
+                          name: analytics.cumTrafficCutoff > 0 ? 'Conv.' : 'Conv. N/A',
                           val: Number((analytics.impactConv / 1_000_000).toFixed(2)),
                         },
                       ];
@@ -5389,22 +6176,22 @@ export default function App() {
                   </div>
                   <div
                     className={`text-lg sm:text-xl font-black mt-1 ${
-                      analytics.hasTrafficScope
+                      analytics.lyTrafficCutoff > 0
                         ? getSignedTextColor(analytics.varTrafficYoY)
                         : 'text-slate-600'
                     }`}
                   >
-                    {analytics.hasTrafficScope
+                    {analytics.lyTrafficCutoff > 0
                       ? fmtPct(analytics.varTrafficYoY, 1, true)
                       : 'N/A'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {analytics.hasTrafficScope
+                    {analytics.lyTrafficCutoff > 0
                       ? `${fmtInt(analytics.cumTrafficCutoff, true)} vs ${fmtInt(
                           analytics.lyTrafficCutoff,
                           true
                         )}`
-                      : 'FQ sin sensor'}
+                      : 'Sin tráfico LY'}
                   </div>
                 </div>
 
@@ -5414,12 +6201,12 @@ export default function App() {
                   </div>
                   <div
                     className={`text-lg sm:text-xl font-black mt-1 ${
-                      analytics.hasTrafficScope
+                      analytics.lyConvCutoff > 0
                         ? getSignedTextColor(analytics.varConvPP)
                         : 'text-slate-600'
                     }`}
                   >
-                    {analytics.hasTrafficScope
+                    {analytics.lyConvCutoff > 0
                       ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(
                           analytics.varConvPP,
                           1
@@ -5427,12 +6214,12 @@ export default function App() {
                       : 'N/A'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {analytics.hasTrafficScope
+                    {analytics.lyConvCutoff > 0
                       ? `${fmtPct(analytics.cumConversion, 1)} vs ${fmtPct(
                           analytics.lyConvCutoff,
                           1
                         )}`
-                      : 'FQ sin sensor'}
+                      : 'Sin base conv. LY'}
                   </div>
                 </div>
 
@@ -5485,7 +6272,7 @@ export default function App() {
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
                         data={yoyChartPlotData}
-                        margin={{ top: 14, right: 12, left: isMobile ? -4 : 8, bottom: 12 }}
+                        margin={{ top: 14, right: 12, left: isMobile ? -2 : 12, bottom: 12 }}
                       >
                         <defs>
                           <linearGradient id="gradYoYCur" x1="0" y1="0" x2="0" y2="1">
@@ -5515,7 +6302,7 @@ export default function App() {
                             fontSize: isMobile ? 10 : 11,
                             fontWeight: 600,
                           }}
-                          width={isMobile ? 44 : 50}
+                          width={isMobile ? 48 : 58}
                         />
                         <Tooltip
                           formatter={(v, n) => [fmtCOP(v), n]}
@@ -5561,7 +6348,7 @@ export default function App() {
                         { name: 'PPA', val: Number(analytics.varPPAYoY.toFixed(1)) },
                         { name: 'PPF', val: Number(analytics.varPPFYoY.toFixed(1)) },
                         { name: 'APF', val: Number(analytics.varAPFYoY.toFixed(1)) },
-                        ...(analytics.hasTrafficScope
+                        ...(analytics.lyTrafficCutoff > 0
                           ? [
                               {
                                 name: 'Conversión',
@@ -5641,10 +6428,12 @@ export default function App() {
               </div>
             </div>
 
-            {/* DESEMPEÑO POR TIENDA + RANKING CON MODO CARRERA */}
+            {/* DESEMPEÑO POR LÍDER (NACIONAL) O POR TIENDA (ZONA) + VER CARRERA */}
             <div className="space-y-3 sm:space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                DESEMPEÑO POR TIENDA · {activeCanalTitle} ({dateRangeLabel})
+                {isGroupedByLeader
+                  ? `DESEMPEÑO NACIONAL POR LÍDER (${analytics.leadersSummary.length} LÍDERES · ${visibleStores.length} TIENDAS · ${dateRangeLabel})`
+                  : `DESEMPEÑO POR TIENDA · ${activeScopeLabel} (${dateRangeLabel})`}
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
@@ -5674,15 +6463,15 @@ export default function App() {
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    MAYOR CONV. (Q)
+                    MAYOR CONV.
                   </div>
                   <div className="text-xs sm:text-sm font-black text-slate-950 mt-1 truncate">
-                    {analytics.bestConvStore ? analytics.bestConvStore.name : 'N/A (FQ)'}
+                    {analytics.bestConvStore ? analytics.bestConvStore.name : 'Sin tráfico'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
                     {analytics.bestConvStore
                       ? fmtPct(analytics.bestConvStore.conversion, 1)
-                      : 'Sin sensor'}
+                      : 'N/A'}
                   </div>
                 </div>
 
@@ -5721,118 +6510,162 @@ export default function App() {
                 </div>
               </div>
 
-              {/* PPTO VS VENTA POR TIENDA ($M) — TODAS LAS ETIQUETAS Y NOMBRES EN 2 LÍNEAS LIMPIAS */}
+              {/* PPTO VS VENTA: POR LÍDER EN NACIONAL · POR TIENDA AL FILTRAR LÍDER */}
               <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-1">
-                  Ppto vs Venta por tienda ($M)
-                </h3>
-                <div className="h-80 sm:h-[430px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={analytics.storesList.map((s) => ({
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                    {isGroupedByLeader
+                      ? 'Ppto vs Venta por Líder ($M) · Filtra un líder arriba para ver sus tiendas'
+                      : `Ppto vs Venta por tienda ($M) · ${activeScopeLabel}`}
+                  </h3>
+                  {isGroupedByLeader && (
+                    <span className="text-[11px] font-bold text-[#0D9488]">
+                      Vista agrupada nacional ({analytics.leadersSummary.length} líderes)
+                    </span>
+                  )}
+                </div>
+
+                {(() => {
+                  const barChartItems = isGroupedByLeader
+                    ? analytics.leadersSummary.map((l) => ({
+                        name: l.shortName,
+                        pptoM: l.pptoM,
+                        salesM: l.salesM,
+                      }))
+                    : analytics.storesList.map((s) => ({
                         name: s.name,
                         pptoM: Number((s.ppto / 1_000_000).toFixed(1)),
                         salesM: Number((s.sales / 1_000_000).toFixed(1)),
-                      }))}
-                      margin={{
-                        top: 10,
-                        right: 16,
-                        left: isMobile ? -4 : 10,
-                        bottom: isMobile ? 16 : 12,
-                      }}
-                      barGap={4}
-                      barCategoryGap="16%"
-                    >
-                      <defs>
-                        <linearGradient id="gradStorePpto" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#475569" stopOpacity={0.95} />
-                          <stop offset="100%" stopColor="#94A3B8" stopOpacity={0.8} />
-                        </linearGradient>
-                        <linearGradient id="gradStoreSales" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#0284C7" stopOpacity={1} />
-                          <stop offset="100%" stopColor="#38BDF8" stopOpacity={0.85} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                      <XAxis
-                        dataKey="name"
-                        interval={0}
-                        height={isMobile ? 48 : 44}
-                        tickLine={false}
-                        tick={createStoreAxisTick(isMobile)}
-                      />
-                      <YAxis
-                        domain={[0, (dataMax) => Math.ceil((dataMax || 10) * 1.15)]}
-                        tickFormatter={(v) => `$${v}M`}
-                        tick={{
-                          fontSize: isMobile ? 10 : 11,
-                          fill: '#09090B',
-                          fontWeight: 600,
-                        }}
-                        width={isMobile ? 44 : 52}
-                      />
-                      <Tooltip
-                        formatter={(v, n) => [`$${Number(v).toFixed(1)}M`, n]}
-                        contentStyle={MODERN_TOOLTIP_STYLE}
-                      />
-                      <Legend
-                        verticalAlign="top"
-                        align="center"
-                        height={34}
-                        wrapperStyle={{ fontSize: '11.5px', fontWeight: 700 }}
-                      />
-                      <Bar
-                        dataKey="pptoM"
-                        name="Ppto rango ($M)"
-                        fill="url(#gradStorePpto)"
-                        maxBarSize={32}
-                        radius={[6, 6, 0, 0]}
+                      }));
+
+                  const needsScroll = !isGroupedByLeader && barChartItems.length > 16;
+
+                  return (
+                    <div className={needsScroll ? 'overflow-x-auto pb-2' : ''}>
+                      <div
+                        className="h-80 sm:h-[430px]"
+                        style={
+                          needsScroll
+                            ? { minWidth: `${Math.max(820, barChartItems.length * 56)}px` }
+                            : { width: '100%' }
+                        }
                       >
-                        <LabelList
-                          dataKey="pptoM"
-                          position="top"
-                          offset={5}
-                          formatter={(v) =>
-                            v > 0 ? (isMobile ? `${Math.round(v)}` : `$${v}M`) : ''
-                          }
-                          style={{
-                            fill: '#475569',
-                            fontSize: isMobile ? 8 : 9.5,
-                            fontWeight: 700,
-                          }}
-                        />
-                      </Bar>
-                      <Bar
-                        dataKey="salesM"
-                        name="Venta rango ($M)"
-                        fill="url(#gradStoreSales)"
-                        maxBarSize={32}
-                        radius={[6, 6, 0, 0]}
-                      >
-                        <LabelList
-                          dataKey="salesM"
-                          position="top"
-                          offset={5}
-                          formatter={(v) =>
-                            v > 0 ? (isMobile ? `${Math.round(v)}` : `$${v}M`) : ''
-                          }
-                          style={{
-                            fill: '#0284C7',
-                            fontSize: isMobile ? 8 : 9.5,
-                            fontWeight: 800,
-                          }}
-                        />
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={barChartItems}
+                            margin={{
+                              top: 10,
+                              right: 16,
+                              left: isMobile ? -2 : 12,
+                              bottom: isMobile ? 16 : 12,
+                            }}
+                            barGap={4}
+                            barCategoryGap="16%"
+                          >
+                            <defs>
+                              <linearGradient id="gradStorePpto" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="#475569" stopOpacity={0.95} />
+                                <stop offset="100%" stopColor="#94A3B8" stopOpacity={0.8} />
+                              </linearGradient>
+                              <linearGradient id="gradStoreSales" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="#0284C7" stopOpacity={1} />
+                                <stop offset="100%" stopColor="#38BDF8" stopOpacity={0.85} />
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                            <XAxis
+                              dataKey="name"
+                              interval={0}
+                              height={isMobile ? 48 : 44}
+                              tickLine={false}
+                              tick={createStoreAxisTick(isMobile)}
+                            />
+                            <YAxis
+                              domain={[0, (dataMax) => Math.ceil((dataMax || 10) * 1.15)]}
+                              tickFormatter={(v) => `$${v}M`}
+                              tick={{
+                                fontSize: isMobile ? 10 : 11,
+                                fill: '#09090B',
+                                fontWeight: 600,
+                              }}
+                              width={isMobile ? 48 : 58}
+                            />
+                            <Tooltip
+                              formatter={(v, n) => [`$${Number(v).toFixed(1)}M`, n]}
+                              contentStyle={MODERN_TOOLTIP_STYLE}
+                            />
+                            <Legend
+                              verticalAlign="top"
+                              align="center"
+                              height={34}
+                              wrapperStyle={{ fontSize: '11.5px', fontWeight: 700 }}
+                            />
+                            <Bar
+                              dataKey="pptoM"
+                              name="Ppto rango ($M)"
+                              fill="url(#gradStorePpto)"
+                              maxBarSize={34}
+                              radius={[6, 6, 0, 0]}
+                            >
+                              <LabelList
+                                dataKey="pptoM"
+                                position="top"
+                                offset={5}
+                                formatter={(v) =>
+                                  v > 0
+                                    ? isMobile || barChartItems.length > 12
+                                      ? `${Math.round(v)}`
+                                      : `$${v}M`
+                                    : ''
+                                }
+                                style={{
+                                  fill: '#475569',
+                                  fontSize: isMobile ? 8 : 9.5,
+                                  fontWeight: 700,
+                                }}
+                              />
+                            </Bar>
+                            <Bar
+                              dataKey="salesM"
+                              name="Venta rango ($M)"
+                              fill="url(#gradStoreSales)"
+                              maxBarSize={34}
+                              radius={[6, 6, 0, 0]}
+                            >
+                              <LabelList
+                                dataKey="salesM"
+                                position="top"
+                                offset={5}
+                                formatter={(v) =>
+                                  v > 0
+                                    ? isMobile || barChartItems.length > 12
+                                      ? `${Math.round(v)}`
+                                      : `$${v}M`
+                                    : ''
+                                }
+                                style={{
+                                  fill: '#0284C7',
+                                  fontSize: isMobile ? 8 : 9.5,
+                                  fontWeight: 800,
+                                }}
+                              />
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
+              {/* RANKING CON MODO CARRERA (POR LÍDER EN NACIONAL · POR TIENDA EN ZONA) */}
               <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
-                      Ranking de tiendas por indicador
+                      {isGroupedByLeader
+                        ? 'Ranking de Líderes por indicador'
+                        : 'Ranking de tiendas por indicador'}
                     </h3>
                     <ChartReplayButton
                       replay={rankingReplay}
@@ -5852,7 +6685,7 @@ export default function App() {
                         <option value="sales">Venta ($M)</option>
                         <option value="compliance">% cumplimiento</option>
                         <option value="varSalesYoY">Crec. vs Año Pasado (%)</option>
-                        <option value="conversion">Conversión (% · Solo Q)</option>
+                        <option value="conversion">Conversión (% · con sensor)</option>
                         <option value="apf">APF</option>
                         <option value="ppf">PPF ($k)</option>
                         <option value="ppa">PPA ($k)</option>
@@ -5862,26 +6695,29 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="h-[420px] sm:h-[460px] w-full">
-                  {(() => {
-                    const {
-                      rows: rankingData,
-                      domain: rankDomain,
-                      isSignedMetric,
-                    } = computeRankingReplayData({
-                      visibleStores,
-                      recordsStores: records.stores,
-                      config,
-                      dailyAll: analytics.dailyAll,
-                      startDay: effectiveStartDay,
-                      activeEndDay: rankingReplay.activeEndDay,
-                      fullEndDay: effectiveCutoffDay,
-                      rankingIndicator,
-                      isMobile,
-                      isReplayActive: rankingReplay.isActive,
-                    });
+                {(() => {
+                  const {
+                    rows: rankingData,
+                    domain: rankDomain,
+                    isSignedMetric,
+                  } = computeRankingReplayData({
+                    visibleStores,
+                    recordsStores: records.stores,
+                    config,
+                    dailyAll: analytics.dailyAll,
+                    startDay: effectiveStartDay,
+                    activeEndDay: rankingReplay.activeEndDay,
+                    fullEndDay: effectiveCutoffDay,
+                    rankingIndicator,
+                    isMobile,
+                    isReplayActive: rankingReplay.isActive,
+                    groupByLeader: isGroupedByLeader,
+                  });
 
-                    return (
+                  const dynamicHeight = Math.max(420, rankingData.length * 28);
+
+                  return (
+                    <div style={{ height: `${dynamicHeight}px`, width: '100%' }}>
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart
                           layout="vertical"
@@ -5906,7 +6742,7 @@ export default function App() {
                           <YAxis
                             type="category"
                             dataKey="name"
-                            width={isMobile ? 92 : 175}
+                            width={isMobile ? 96 : 180}
                             interval={0}
                             tick={{
                               fontSize: isMobile ? 10 : 11,
@@ -5961,16 +6797,16 @@ export default function App() {
                           </Bar>
                         </BarChart>
                       </ResponsiveContainer>
-                    );
-                  })()}
-                </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            PESTAÑA 2: RESUMEN ZONA (RESÚMENES AL RANGO DESDE — HASTA)
+            PESTAÑA 2: RESUMEN ZONA / NACIONAL (AL RANGO DESDE — HASTA)
            ==================================================================== */}
         {activeTab === 'resumen' && (
           <div className="space-y-4 sm:space-y-6">
@@ -5978,7 +6814,8 @@ export default function App() {
               <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base sm:text-lg font-extrabold uppercase">
-                    RESUMEN ZONA · {activeMonthName} {config.year}
+                    RESUMEN {isGroupedByLeader ? 'NACIONAL' : 'ZONA'} · {activeMonthName}{' '}
+                    {config.year}
                     {activeStoreTitleSuffix}
                   </h2>
                   <p className="text-[11px] sm:text-xs text-slate-200">
@@ -6007,6 +6844,90 @@ export default function App() {
 
             {renderActivationComparisonCard()}
 
+            {/* RESUMEN CONSOLIDADO POR LÍDER (EN VISTA NACIONAL) */}
+            {isGroupedByLeader && (
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex flex-wrap items-center justify-between gap-1">
+                  <span>
+                    RESUMEN POR LÍDER / ZONA ({analytics.leadersSummary.length} LÍDERES ·{' '}
+                    {dateRangeLabel})
+                  </span>
+                  <span className="text-[11px] font-normal text-sky-300">
+                    Clic en un líder para filtrar sus tiendas
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-200">
+                        <SortTh label="Líder / Zona" sortKey="leader" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} align="left" />
+                        <SortTh label="PDV" sortKey="storesCount" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} align="center" />
+                        <SortTh label="Ppto Rango" sortKey="ppto" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="Venta Rango" sortKey="sales" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="% Cumpl." sortKey="compliance" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="Deuda / Colchón" sortKey="debt" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="Crec. LY" sortKey="varSalesYoY" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="Conv." sortKey="conversion" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="APF" sortKey="apf" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="PPF" sortKey="ppf" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {leadersSummarySort.sortedRows.map((ld) => (
+                        <tr
+                          key={ld.leader}
+                          onClick={() => setLeaderFilter(ld.leader)}
+                          title={`Filtrar tiendas de ${ld.leader}`}
+                          className="hover:bg-teal-50/60 cursor-pointer transition-colors"
+                        >
+                          <td className="py-2.5 px-3 font-extrabold text-slate-950 whitespace-nowrap">
+                            {ld.leader === CLOSED_STORES_LEADER ? `🔒 ${ld.leader}` : ld.leader}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-bold text-slate-700">
+                            {ld.storesCount}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">
+                            {fmtCOP(ld.ppto)}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right font-extrabold text-slate-950 whitespace-nowrap">
+                            {fmtCOP(ld.sales)}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
+                            {fmtPct(ld.compliance, 1)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2.5 text-right font-extrabold whitespace-nowrap ${getSignedTextColor(
+                              ld.debt
+                            )}`}
+                          >
+                            {fmtCOP(ld.debt)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${
+                              ld.salesLY > 0
+                                ? getSignedTextColor(ld.varSalesYoY)
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {ld.salesLY > 0 ? fmtPct(ld.varSalesYoY, 1, true) : '-'}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-slate-950">
+                            {ld.conversion !== null ? fmtPct(ld.conversion, 1) : 'N/A'}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-slate-950">
+                            {fmtDec(ld.apf, 2)}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">
+                            {fmtCOP(ld.ppf)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
@@ -6030,17 +6951,19 @@ export default function App() {
                         { label: 'Unidades en rango', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
                         { label: 'Facturas en rango', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
                         {
-                          label: 'Tráfico en rango',
-                          val: analytics.hasTrafficScope
-                            ? fmtInt(analytics.cumTrafficCutoff)
-                            : 'N/A (FQ sin sensor)',
+                          label: 'Tráfico en rango (Entradas)',
+                          val:
+                            analytics.cumTrafficCutoff > 0
+                              ? fmtInt(analytics.cumTrafficCutoff)
+                              : '0 (Sin tráfico cargado)',
                           cls: 'text-slate-950',
                         },
                         {
                           label: 'Conversión (%)',
-                          val: analytics.hasTrafficScope
-                            ? fmtPct(analytics.cumConversion, 2)
-                            : 'N/A (FQ sin sensor)',
+                          val:
+                            analytics.cumTrafficCutoff > 0
+                              ? fmtPct(analytics.cumConversion, 2)
+                              : 'N/A',
                           cls: 'text-slate-950',
                         },
                         { label: 'APF (Artículos por factura)', val: fmtDec(analytics.cumAPF, 2), cls: 'text-slate-950' },
@@ -6100,37 +7023,37 @@ export default function App() {
                       <tr>
                         <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Tráfico (#)</td>
                         <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
-                          {analytics.hasTrafficScope ? fmtInt(analytics.cumTrafficCutoff) : 'N/A'}
+                          {analytics.cumTrafficCutoff > 0 ? fmtInt(analytics.cumTrafficCutoff) : '0'}
                         </td>
                         <td className="py-2.5 px-2.5 text-right text-slate-950">
-                          {analytics.hasTrafficScope ? fmtInt(analytics.lyTrafficCutoff) : 'N/A'}
+                          {analytics.lyTrafficCutoff > 0 ? fmtInt(analytics.lyTrafficCutoff) : 'N/A'}
                         </td>
                         <td
                           className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${
-                            analytics.hasTrafficScope
+                            analytics.lyTrafficCutoff > 0
                               ? getSignedTextColor(analytics.varTrafficYoY)
                               : 'text-slate-600'
                           }`}
                         >
-                          {analytics.hasTrafficScope ? fmtPct(analytics.varTrafficYoY, 1, true) : 'N/A'}
+                          {analytics.lyTrafficCutoff > 0 ? fmtPct(analytics.varTrafficYoY, 1, true) : 'N/A'}
                         </td>
                       </tr>
                       <tr>
                         <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Conversión (%)</td>
                         <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
-                          {analytics.hasTrafficScope ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
+                          {analytics.cumTrafficCutoff > 0 ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
                         </td>
                         <td className="py-2.5 px-2.5 text-right text-slate-950">
-                          {analytics.hasTrafficScope ? fmtPct(analytics.lyConvCutoff, 1) : 'N/A'}
+                          {analytics.lyConvCutoff > 0 ? fmtPct(analytics.lyConvCutoff, 1) : 'N/A'}
                         </td>
                         <td
                           className={`py-2.5 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${
-                            analytics.hasTrafficScope
+                            analytics.lyConvCutoff > 0
                               ? getSignedTextColor(analytics.varConvPP)
                               : 'text-slate-600'
                           }`}
                         >
-                          {analytics.hasTrafficScope
+                          {analytics.lyConvCutoff > 0
                             ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(analytics.varConvPP, 1)} pp`
                             : 'N/A'}
                         </td>
@@ -6312,7 +7235,7 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 3: CAPTURA POR TIENDA Y DÍA (MES COMPLETO PARA CARGUE)
+            PESTAÑA 3: CAPTURA POR TIENDA Y DÍA (FILTRADA POR LÍDER + PIN)
            ==================================================================== */}
         {activeTab === 'captura' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
@@ -6322,43 +7245,75 @@ export default function App() {
                   CAPTURA DIARIA POR TIENDA · {activeMonthName} {config.year} ({daysCount} DÍAS)
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-200 mt-0.5">
-                  {capturaIsFQ
-                    ? 'Tienda FQ: sin sensor de tráfico (deja Tráf. y Tráf. LY en 0).'
-                    : 'Tienda Q: registra venta, unidades, facturas, tráfico y Año Pasado (LY).'}
+                  {capturaStoreObj
+                    ? `Líder: ${capturaStoreObj.leader} · Canal: ${capturaStoreCanal} (Cia ${capturaStoreObj.cia})`
+                    : 'Registra venta, unidades, facturas, tráfico y Año Pasado (LY).'}
                 </p>
               </div>
 
-              <button
-                onClick={() => setBulkModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white cursor-pointer"
-              >
-                <FileUp className="w-3.5 h-3.5" />
-                <span>Pegar Ventas / Ppto Excel</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {!isAdminUnlocked && (
+                  <button
+                    type="button"
+                    onClick={() => requireAdmin(() => {})}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-extrabold bg-amber-500 hover:bg-amber-600 text-slate-950 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Desbloquear edición</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => requireAdmin(() => setBulkModalOpen(true))}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white cursor-pointer"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  <span>Cargue Masivo Excel</span>
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch bg-slate-50 border-t border-slate-200">
-              <div className="md:col-span-2 bg-[#0F172A] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
-                CANAL (FQ / Q):
+            {!isAdminUnlocked && (
+              <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs font-bold text-amber-950 flex items-center justify-between gap-2">
+                <span>
+                  🔒 Estás en Modo Consulta. Desbloquea con tu PIN de Administrador para modificar celdas.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => requireAdmin(() => {})}
+                  className="underline font-extrabold cursor-pointer shrink-0"
+                >
+                  Ingresar PIN
+                </button>
               </div>
-              <div className="md:col-span-3 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch bg-slate-50 border-t border-slate-200">
+              <div className="md:col-span-2 bg-[#0F172A] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center gap-1.5 font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
+                <Users className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                <span>LÍDER:</span>
+              </div>
+              <div className="md:col-span-4 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
                 <select
-                  value={canalFilter}
-                  onChange={(e) => setCanalFilter(e.target.value)}
+                  value={leaderFilter}
+                  onChange={(e) => setLeaderFilter(e.target.value)}
                   className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
                 >
                   <option value="ALL">
-                    Todos (FQ + Q · {activeCatalogStores.length} tiendas)
+                    Todos los Líderes ({activeCatalogStores.length} tiendas)
                   </option>
-                  <option value="FQ">FQ · Franquicia Quest (Sin sensor tráfico)</option>
-                  <option value="Q">Q · Quest (Con sensor tráfico)</option>
+                  {allLeadersList.map((ld) => (
+                    <option key={ld} value={ld}>
+                      {ld}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div className="md:col-span-2 bg-[#0284C7] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">
-                TIENDA A CAPTURAR:
+                TIENDA ({visibleStores.length}):
               </div>
-              <div className="md:col-span-5 bg-sky-100/70 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
+              <div className="md:col-span-4 bg-sky-100/70 px-3 py-1.5 flex items-center border-t md:border-t-0 md:border-l border-slate-200">
                 <select
                   value={capturaStore}
                   onChange={(e) => setCapturaStore(e.target.value)}
@@ -6366,8 +7321,7 @@ export default function App() {
                 >
                   {visibleStores.map((st) => (
                     <option key={st.id} value={st.id}>
-                      [{config.storeCanals?.[st.id] || st.canal}]{' '}
-                      {config.storeNames[st.id] || st.name}
+                      [{st.canal}] {config.storeNames[st.id] || st.name}
                     </option>
                   ))}
                 </select>
@@ -6437,7 +7391,7 @@ export default function App() {
                     <SortTh label="Unds" sortKey="units" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-sky-50" />
                     <SortTh label="Fact." sortKey="tickets" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-sky-50" />
                     <SortTh
-                      label={capturaIsFQ ? 'Tráf. (0 FQ)' : 'Tráf.'}
+                      label={capturaIsFQ ? 'Entradas (Opt)' : 'Entradas'}
                       sortKey="traffic"
                       sortCfg={capturaSort.sortCfg}
                       onSort={capturaSort.toggleSort}
@@ -6447,13 +7401,7 @@ export default function App() {
                     <SortTh label="Var. LY" sortKey="varYoY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} />
                     <SortTh label="Unds LY" sortKey="unitsLY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-indigo-50" />
                     <SortTh label="Fact. LY" sortKey="ticketsLY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-indigo-50" />
-                    <SortTh
-                      label={capturaIsFQ ? 'Tráf. LY (0)' : 'Tráf. LY'}
-                      sortKey="trafficLY"
-                      sortCfg={capturaSort.sortCfg}
-                      onSort={capturaSort.toggleSort}
-                      className="bg-indigo-50"
-                    />
+                    <SortTh label="Tráf. LY" sortKey="trafficLY" sortCfg={capturaSort.sortCfg} onSort={capturaSort.toggleSort} className="bg-indigo-50" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -6493,6 +7441,7 @@ export default function App() {
 
                       <td className="py-1.5 px-1.5 text-center bg-sky-50/40">
                         <select
+                          disabled={!isAdminUnlocked}
                           value={d.operated ? 'SI' : 'NO'}
                           onChange={(e) =>
                             handleStoreCellEdit(
@@ -6502,7 +7451,7 @@ export default function App() {
                               e.target.value === 'SI'
                             )
                           }
-                          className="bg-sky-50/80 border border-sky-200 rounded px-1 py-1 font-bold text-slate-950"
+                          className="bg-sky-50/80 border border-sky-200 rounded px-1 py-1 font-bold text-slate-950 disabled:opacity-60"
                         >
                           <option value="SI">Sí</option>
                           <option value="NO">No</option>
@@ -6513,6 +7462,7 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.ppto || ''}
                           placeholder="0"
                           onChange={(e) =>
@@ -6526,6 +7476,7 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.sales || ''}
                           placeholder="0"
                           onChange={(e) =>
@@ -6543,6 +7494,7 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.units || ''}
                           placeholder="0"
                           onChange={(e) =>
@@ -6556,6 +7508,7 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.tickets || ''}
                           placeholder="0"
                           onChange={(e) =>
@@ -6569,16 +7522,13 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.traffic || ''}
                           placeholder="0"
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'traffic', e.target.value)
                           }
-                          className={`w-16 text-right px-1.5 py-1 rounded font-bold text-slate-950 ${
-                            capturaIsFQ
-                              ? 'bg-slate-100 border border-slate-200 opacity-75'
-                              : 'bg-sky-50/80 border border-sky-200'
-                          }`}
+                          className="w-16 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-bold text-slate-950"
                         />
                       </td>
 
@@ -6586,6 +7536,7 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.salesLY || ''}
                           placeholder="0"
                           onChange={(e) =>
@@ -6607,6 +7558,7 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.unitsLY || ''}
                           placeholder="0"
                           onChange={(e) =>
@@ -6620,6 +7572,7 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.ticketsLY || ''}
                           placeholder="0"
                           onChange={(e) =>
@@ -6633,16 +7586,13 @@ export default function App() {
                         <input
                           type="number"
                           min="0"
+                          readOnly={!isAdminUnlocked}
                           value={d.trafficLY || ''}
                           placeholder="0"
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'trafficLY', e.target.value)
                           }
-                          className={`w-16 text-right px-1.5 py-1 rounded font-bold text-slate-950 ${
-                            capturaIsFQ
-                              ? 'bg-slate-100 border border-slate-200 opacity-75'
-                              : 'bg-indigo-50/80 border border-indigo-200'
-                          }`}
+                          className="w-16 text-right px-1.5 py-1 bg-indigo-50/80 border border-indigo-200 rounded font-bold text-slate-950"
                         />
                       </td>
                     </tr>
@@ -6654,14 +7604,14 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 4: VENTA POR TIENDA (FILTRADA DESDE — HASTA + WHATSAPP)
+            PESTAÑA 4: VENTA POR TIENDA (FILTRADA DESDE — HASTA + LÍDER + WA)
            ==================================================================== */}
         {activeTab === 'tiendas' && (
           <div className="space-y-4 sm:space-y-5">
             <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm sm:text-base font-extrabold uppercase">
-                  RESUMEN COMPARATIVO POR TIENDA · {activeCanalTitle} ({dateRangeLabel})
+                  RESUMEN COMPARATIVO POR TIENDA · {activeScopeLabel} ({dateRangeLabel})
                 </h2>
                 <span className="text-[11px] sm:text-xs text-sky-300 font-semibold">
                   {getActivationFilterLabel()} · Clic en columna para ordenar
@@ -6670,13 +7620,13 @@ export default function App() {
 
               {renderScopeFilterBar()}
 
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto max-h-[620px]">
                 <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-300">
+                  <thead className="sticky top-0 z-10 bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-300 shadow-xs">
+                    <tr>
                       <SortTh label="Canal" sortKey="canal" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="center" />
+                      <SortTh label="Líder" sortKey="leaderShort" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="left" />
                       <SortTh label="Tienda" sortKey="name" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="left" />
-                      <SortTh label="Días" sortKey="operatedDays" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} align="center" />
                       <SortTh label="Ppto Rango" sortKey="ppto" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="Venta Rango" sortKey="sales" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
                       <SortTh label="% Cumpl." sortKey="compliance" sortCfg={storesSummarySort.sortCfg} onSort={storesSummarySort.toggleSort} />
@@ -6700,10 +7650,12 @@ export default function App() {
                             {s.canal}
                           </span>
                         </td>
+                        <td className="py-2.5 px-2 font-semibold text-slate-600 whitespace-nowrap">
+                          {s.leaderShort}
+                        </td>
                         <td className="py-2.5 px-3 font-extrabold text-slate-950 whitespace-nowrap">
                           {s.name}
                         </td>
-                        <td className="py-2.5 px-2 text-center text-slate-950">{s.operatedDays}</td>
                         <td className="py-2.5 px-2 text-right text-slate-950 whitespace-nowrap">
                           {fmtCOP(s.ppto)}
                         </td>
@@ -6732,7 +7684,7 @@ export default function App() {
                         </td>
                         <td className="py-2.5 px-2 text-right text-slate-950">{fmtPct(s.share, 1)}</td>
                         <td className="py-2.5 px-2 text-right text-slate-950">
-                          {s.hasSensor && s.conversion !== null ? (
+                          {s.conversion !== null ? (
                             fmtPct(s.conversion, 1)
                           ) : (
                             <span className="text-[11px] font-semibold text-slate-500">N/A</span>
@@ -6778,6 +7730,7 @@ export default function App() {
 
             {renderActivationComparisonCard()}
 
+            {/* DILIGENCIAMIENTO RÁPIDO (PROTEGIDO POR PIN) */}
             <form
               onSubmit={handleQuickSave}
               className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3"
@@ -6806,8 +7759,7 @@ export default function App() {
                   >
                     {visibleStores.map((st) => (
                       <option key={st.id} value={st.id}>
-                        [{config.storeCanals?.[st.id] || st.canal}]{' '}
-                        {config.storeNames[st.id] || st.name}
+                        [{st.canal}] {config.storeNames[st.id] || st.name}
                       </option>
                     ))}
                   </select>
@@ -6889,7 +7841,7 @@ export default function App() {
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-950 mb-1">
-                    Tráfico {(config.storeCanals?.[quickStore] || 'Q') === 'FQ' ? '(0 FQ)' : ''}
+                    Entradas (Tráfico)
                   </label>
                   <input
                     type="number"
@@ -6951,7 +7903,11 @@ export default function App() {
                     <button
                       type="submit"
                       className="px-3.5 py-2 bg-[#0284C7] hover:bg-sky-700 text-white rounded-lg font-bold text-xs shrink-0 cursor-pointer"
-                      title="Guardar registro"
+                      title={
+                        isAdminUnlocked
+                          ? 'Guardar registro'
+                          : 'Requiere PIN de Administrador'
+                      }
                     >
                       <Save className="w-4 h-4" />
                     </button>
@@ -6960,35 +7916,35 @@ export default function App() {
               </div>
             </form>
 
+            {/* DETALLE DIARIO POR TIENDA */}
             <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-extrabold uppercase text-slate-950">
-                  DETALLE DIARIO POR TIENDA ({storeDetailFlatRows.length} REGISTROS · {dateRangeLabel})
-                </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    onClick={() => setStoreTabFilter('ALL')}
-                    className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
-                      storeTabFilter === 'ALL'
-                        ? 'bg-[#0F172A] text-white'
-                        : 'bg-white text-slate-950 border border-slate-300'
-                    }`}
+                <div>
+                  <span className="text-xs font-extrabold uppercase text-slate-950">
+                    DETALLE DIARIO POR TIENDA ({storeDetailFlatRows.length} REGISTROS ·{' '}
+                    {storeDetailIsCutoffOnly ? `Día corte ${cutoffDateFormatted}` : dateRangeLabel})
+                  </span>
+                  {storeDetailIsCutoffOnly && (
+                    <p className="text-[11px] text-slate-600 font-semibold mt-0.5">
+                      Vista optimizada en Nacional: mostrando el día de corte. Elige un Líder o una Tienda puntual para ver todos los días del rango.
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={storeTabFilter}
+                    onChange={(e) => setStoreTabFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-950 cursor-pointer"
                   >
-                    Todas
-                  </button>
-                  {visibleStores.map((st) => (
-                    <button
-                      key={st.id}
-                      onClick={() => setStoreTabFilter(st.id)}
-                      className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
-                        storeTabFilter === st.id
-                          ? 'bg-[#0F172A] text-white'
-                          : 'bg-white text-slate-950 border border-slate-300'
-                      }`}
-                    >
-                      {st.id}
-                    </button>
-                  ))}
+                    <option value="ALL">
+                      Todas las tiendas visibles ({visibleStores.length})
+                    </option>
+                    {visibleStores.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        [{st.canal}] {config.storeNames[st.id] || st.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -7005,7 +7961,7 @@ export default function App() {
                       <SortTh label="Venta ($)" sortKey="sales" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
                       <SortTh label="Unds" sortKey="units" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
                       <SortTh label="Fact." sortKey="tickets" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
-                      <SortTh label="Tráf." sortKey="traffic" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
+                      <SortTh label="Entr." sortKey="traffic" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-sky-50" />
                       <SortTh label="Venta LY ($)" sortKey="salesLY" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} className="bg-indigo-50" />
                       <SortTh label="% Cumpl." sortKey="comp" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} />
                       <SortTh label="Conv." sortKey="conv" sortCfg={storeDetailSort.sortCfg} onSort={storeDetailSort.toggleSort} />
@@ -7051,6 +8007,7 @@ export default function App() {
                         <td className="py-1.5 px-1.5 text-right bg-sky-50/40">
                           <input
                             type="number"
+                            readOnly={!isAdminUnlocked}
                             value={row.ppto}
                             onChange={(e) =>
                               handleStoreCellEdit(row.storeId, row.idx, 'ppto', e.target.value)
@@ -7062,6 +8019,7 @@ export default function App() {
                           <input
                             type="number"
                             min="0"
+                            readOnly={!isAdminUnlocked}
                             value={row.sales || ''}
                             placeholder="0"
                             onChange={(e) =>
@@ -7074,6 +8032,7 @@ export default function App() {
                           <input
                             type="number"
                             min="0"
+                            readOnly={!isAdminUnlocked}
                             value={row.units || ''}
                             placeholder="0"
                             onChange={(e) =>
@@ -7086,6 +8045,7 @@ export default function App() {
                           <input
                             type="number"
                             min="0"
+                            readOnly={!isAdminUnlocked}
                             value={row.tickets || ''}
                             placeholder="0"
                             onChange={(e) =>
@@ -7098,6 +8058,7 @@ export default function App() {
                           <input
                             type="number"
                             min="0"
+                            readOnly={!isAdminUnlocked}
                             value={row.traffic || ''}
                             placeholder="0"
                             onChange={(e) =>
@@ -7110,6 +8071,7 @@ export default function App() {
                           <input
                             type="number"
                             min="0"
+                            readOnly={!isAdminUnlocked}
                             value={row.salesLY || ''}
                             placeholder="0"
                             onChange={(e) =>
@@ -7120,7 +8082,7 @@ export default function App() {
                         </td>
                         <td className="py-1.5 px-2 text-right font-bold text-slate-950">{fmtPct(row.comp, 1)}</td>
                         <td className="py-1.5 px-2 text-right text-slate-950">
-                          {row.hasSensor && row.conv !== null ? fmtPct(row.conv, 1) : 'N/A'}
+                          {row.conv !== null ? fmtPct(row.conv, 1) : 'N/A'}
                         </td>
                         <td className="py-1.5 px-2 text-right text-slate-950">{fmtDec(row.apf, 2)}</td>
                         <td className="py-1.5 px-2 text-right text-slate-950 whitespace-nowrap">
@@ -7155,7 +8117,7 @@ export default function App() {
                     {activeStoreTitleSuffix}
                   </h2>
                   <p className="text-[11px] sm:text-xs text-slate-200 mt-0.5">
-                    En tiendas FQ (sin sensor) se calcula sobre APF y PPF. En tiendas Q se incluyen las 3 palancas.
+                    Conversión calculada únicamente sobre días/tiendas con Entradas &gt; 0. APF y PPF aplican al 100% de las tiendas.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -7181,23 +8143,28 @@ export default function App() {
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
               <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  KPIs DESEADOS (EDITABLES)
+                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between">
+                  <span>KPIs DESEADOS</span>
+                  {!isAdminUnlocked && (
+                    <span className="text-[10px] font-bold text-amber-800">Solo lectura</span>
+                  )}
                 </div>
                 <div className="p-4 space-y-4 text-sm">
                   <div>
                     <label className="block text-xs font-bold text-slate-950 mb-1">
-                      Conversión deseada (% · Tiendas Q)
+                      Conversión deseada (% · Tiendas con sensor)
                     </label>
                     <input
                       type="number"
                       step="0.1"
                       min="0"
                       max="100"
+                      readOnly={!isAdminUnlocked}
                       value={config.targetConversion}
-                      onChange={(e) =>
-                        setConfig({ ...config, targetConversion: Number(e.target.value) || 0 })
-                      }
+                      onChange={(e) => {
+                        if (!isAdminUnlocked) return;
+                        setConfig({ ...config, targetConversion: Number(e.target.value) || 0 });
+                      }}
                       className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-extrabold text-slate-950"
                     />
                   </div>
@@ -7210,10 +8177,12 @@ export default function App() {
                       type="number"
                       step="0.05"
                       min="0"
+                      readOnly={!isAdminUnlocked}
                       value={config.targetAPF}
-                      onChange={(e) =>
-                        setConfig({ ...config, targetAPF: Number(e.target.value) || 0 })
-                      }
+                      onChange={(e) => {
+                        if (!isAdminUnlocked) return;
+                        setConfig({ ...config, targetAPF: Number(e.target.value) || 0 });
+                      }}
                       className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-extrabold text-slate-950"
                     />
                   </div>
@@ -7226,10 +8195,12 @@ export default function App() {
                       type="number"
                       step="1000"
                       min="0"
+                      readOnly={!isAdminUnlocked}
                       value={config.targetPPF}
-                      onChange={(e) =>
-                        setConfig({ ...config, targetPPF: Number(e.target.value) || 0 })
-                      }
+                      onChange={(e) => {
+                        if (!isAdminUnlocked) return;
+                        setConfig({ ...config, targetPPF: Number(e.target.value) || 0 });
+                      }}
                       className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-extrabold text-slate-950"
                     />
                   </div>
@@ -7266,7 +8237,7 @@ export default function App() {
                           <td className="py-3 px-4 font-bold text-slate-950 whitespace-nowrap">{lev.name} a la meta</td>
                           <td className="py-3 px-3 text-right text-slate-950 whitespace-nowrap">
                             {lev.notApplicable
-                              ? 'N/A (FQ)'
+                              ? 'N/A'
                               : lev.key === 'conv'
                               ? fmtPct(lev.actual, 1)
                               : lev.key === 'apf'
@@ -7290,7 +8261,7 @@ export default function App() {
                                 : getSignedTextColor(lev.impact)
                             }`}
                           >
-                            {lev.notApplicable ? 'N/A (Sin sensor)' : fmtCOP(lev.impact)}
+                            {lev.notApplicable ? 'N/A (Sin tráfico)' : fmtCOP(lev.impact)}
                           </td>
                         </tr>
                       ))}
@@ -7377,18 +8348,18 @@ export default function App() {
                         </td>
                         <td className="py-2 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(d.sales)}</td>
                         <td className="py-2 px-2 text-right text-slate-950">
-                          {analytics.hasTrafficScope ? fmtPct(d.conversion, 1) : 'N/A'}
+                          {d.sensorTraffic > 0 ? fmtPct(d.conversion, 1) : 'N/A'}
                         </td>
                         <td className="py-2 px-2 text-right text-slate-950">{fmtDec(d.apf, 2)}</td>
                         <td className="py-2 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(d.ppf)}</td>
                         <td
                           className={`py-2 px-3 text-right font-bold whitespace-nowrap ${
-                            d.hasData && analytics.hasTrafficScope
+                            d.hasData && d.sensorTraffic > 0
                               ? getSignedTextColor(d.lostConv)
                               : 'text-slate-950'
                           }`}
                         >
-                          {d.hasData && analytics.hasTrafficScope ? fmtCOP(d.lostConv) : '-'}
+                          {d.hasData && d.sensorTraffic > 0 ? fmtCOP(d.lostConv) : '-'}
                         </td>
                         <td
                           className={`py-2 px-3 text-right font-bold whitespace-nowrap ${
@@ -7421,44 +8392,69 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            PESTAÑA 6: PARÁMETROS (GERENCIA CLARA, TIENDAS + FESTIVOS COLOMBIA)
+            PESTAÑA 6: PARÁMETROS (PIN ADMIN, GERENCIA, 182 TIENDAS Y ACTIVACIONES)
            ==================================================================== */}
         {activeTab === 'parametros' && (
           <div className="space-y-5 sm:space-y-6">
             <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-4 rounded-xl shadow-xs flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm sm:text-lg font-extrabold uppercase">
-                  PARÁMETROS · TIENDAS, WHATSAPP (CLARA Y PDV) Y ACTIVACIONES
+                  PARÁMETROS NACIONALES · PIN, TIENDAS ({activeCatalogStores.length}), WHATSAPP Y ACTIVACIONES
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
-                  Configura los números de WhatsApp de tu jefe y de cada tienda, edita tiendas y gestiona las activaciones semanales con festivos oficiales de Colombia.
+                  Administra el PIN de seguridad, contactos de WhatsApp, líderes por tienda y activaciones semanales con festivos de Colombia.
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={handleSaveAllParams}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white shadow-md transition-all cursor-pointer ${
-                  hasUnsavedParams
-                    ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-300'
-                    : 'bg-[#0284C7] hover:bg-sky-700'
-                }`}
-              >
-                <Save className="w-4 h-4" />
-                <span>
-                  {hasUnsavedParams
-                    ? 'Guardar cambios pendientes'
-                    : 'Guardar cambios'}
-                </span>
-              </button>
+              <div className="flex items-center gap-2">
+                {!isAdminUnlocked && (
+                  <button
+                    type="button"
+                    onClick={() => requireAdmin(() => {})}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-extrabold bg-amber-500 hover:bg-amber-600 text-slate-950 cursor-pointer"
+                  >
+                    <Lock className="w-4 h-4" />
+                    <span>Desbloquear con PIN</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSaveAllParams}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white shadow-md transition-all cursor-pointer ${
+                    hasUnsavedParams
+                      ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-300'
+                      : 'bg-[#0284C7] hover:bg-sky-700'
+                  }`}
+                >
+                  <Save className="w-4 h-4" />
+                  <span>
+                    {hasUnsavedParams ? 'Guardar cambios pendientes' : 'Guardar cambios'}
+                  </span>
+                </button>
+              </div>
             </div>
 
+            {!isAdminUnlocked && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  🔒 Parámetros protegidos en Modo Consulta. Pulsa "Desbloquear con PIN" para editar tiendas, líderes, PIN o activaciones.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => requireAdmin(() => {})}
+                  className="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 font-extrabold cursor-pointer"
+                >
+                  Ingresar PIN
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
-              {/* COLUMNA IZQUIERDA: ZONA, JEFE CLARA Y DIRECTORIO DE TIENDAS */}
+              {/* COLUMNA IZQUIERDA: PIN, GERENCIA Y DIRECTORIO DE TIENDAS */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <h3 className="text-xs sm:text-sm font-extrabold uppercase text-[#0F172A]">
-                    Zona, Gerencia y Tiendas ({activeCatalogStores.length})
+                    Seguridad PIN, Gerencia y Maestro ({activeCatalogStores.length} tiendas)
                   </h3>
                   {hasUnsavedParams && (
                     <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
@@ -7467,21 +8463,23 @@ export default function App() {
                   )}
                 </div>
 
-                {/* CONTACTO DE GERENCIA / JEFE CLARA */}
+                {/* CONTACTO GERENCIA + PIN DE ADMINISTRADOR */}
                 <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-emerald-900">
                     <UserCheck className="w-4 h-4 text-[#059669]" />
-                    <span>WhatsApp de Gerencia / Jefe (Reporte Venta Perdida)</span>
+                    <span>Gerencia (WhatsApp) y PIN de Administrador</span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-950 mb-1">
                         Nombre Jefe
                       </label>
                       <input
                         type="text"
+                        readOnly={!isAdminUnlocked}
                         value={config.managerName ?? 'Clara'}
                         onChange={(e) => {
+                          if (!isAdminUnlocked) return;
                           setConfig({ ...config, managerName: e.target.value });
                           setHasUnsavedParams(true);
                         }}
@@ -7491,12 +8489,14 @@ export default function App() {
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-950 mb-1">
-                        Número WhatsApp (10 dígitos o 57...)
+                        WhatsApp Jefe
                       </label>
                       <input
                         type="tel"
+                        readOnly={!isAdminUnlocked}
                         value={config.managerPhone || ''}
                         onChange={(e) => {
+                          if (!isAdminUnlocked) return;
                           setConfig({ ...config, managerPhone: e.target.value });
                           setHasUnsavedParams(true);
                         }}
@@ -7504,68 +8504,33 @@ export default function App() {
                         className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-slate-950"
                       />
                     </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        PIN Admin (defecto: 2026)
+                      </label>
+                      <input
+                        type="text"
+                        readOnly={!isAdminUnlocked}
+                        value={isAdminUnlocked ? config.adminPin || '2026' : '••••'}
+                        onChange={(e) => {
+                          if (!isAdminUnlocked) return;
+                          setConfig({ ...config, adminPin: e.target.value });
+                          setHasUnsavedParams(true);
+                        }}
+                        placeholder="2026"
+                        className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-black tracking-widest text-slate-950"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* DATOS GENERALES DE ZONA */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-950 mb-1">Código Zona</label>
-                    <input
-                      type="text"
-                      value={config.zoneCode}
-                      onChange={(e) => {
-                        setConfig({ ...config, zoneCode: e.target.value });
-                        setHasUnsavedParams(true);
-                      }}
-                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-950 mb-1">Nombre Zona</label>
-                    <input
-                      type="text"
-                      value={config.zoneName}
-                      onChange={(e) => {
-                        setConfig({ ...config, zoneName: e.target.value });
-                        setHasUnsavedParams(true);
-                      }}
-                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-950 mb-1">Canal</label>
-                    <input
-                      type="text"
-                      value={config.channel}
-                      onChange={(e) => {
-                        setConfig({ ...config, channel: e.target.value });
-                        setHasUnsavedParams(true);
-                      }}
-                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-950 mb-1">Líder</label>
-                    <input
-                      type="text"
-                      value={config.leader}
-                      onChange={(e) => {
-                        setConfig({ ...config, leader: e.target.value });
-                        setHasUnsavedParams(true);
-                      }}
-                      className="w-full px-3 py-2 bg-sky-50/60 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
-                    />
-                  </div>
-                </div>
-
-                {/* FORMULARIO PARA AGREGAR NUEVA TIENDA CON WHATSAPP */}
+                {/* FORMULARIO PARA AGREGAR NUEVA TIENDA */}
                 <form
                   onSubmit={handleAddStore}
                   className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
                 >
                   <div className="text-xs font-extrabold uppercase text-[#0F172A]">
-                    + Agregar Nueva Tienda a la Zona
+                    + Agregar Nueva Tienda al Maestro Nacional
                   </div>
                   <div className="grid grid-cols-12 gap-2 items-end">
                     <div className="col-span-6 sm:col-span-3">
@@ -7573,12 +8538,15 @@ export default function App() {
                         Canal
                       </label>
                       <select
+                        disabled={!isAdminUnlocked}
                         value={newStoreCanal}
                         onChange={(e) => setNewStoreCanal(e.target.value)}
                         className="w-full px-2 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
                       >
-                        <option value="FQ">FQ (Franquicia)</option>
-                        <option value="Q">Q (Quest)</option>
+                        <option value="Q">Q (Cia 1)</option>
+                        <option value="QST">QST (Cia 1)</option>
+                        <option value="FQ">FQ (Cia 2)</option>
+                        <option value="FT">FT (Cia 2)</option>
                       </select>
                     </div>
                     <div className="col-span-6 sm:col-span-3">
@@ -7587,21 +8555,37 @@ export default function App() {
                       </label>
                       <input
                         type="text"
+                        readOnly={!isAdminUnlocked}
                         value={newStoreCode}
                         onChange={(e) => setNewStoreCode(e.target.value)}
-                        placeholder="Ej. Q003"
+                        placeholder="Ej. Q160"
                         className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold uppercase text-slate-950"
                       />
                     </div>
-                    <div className="col-span-6 sm:col-span-3">
+                    <div className="col-span-12 sm:col-span-6">
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        Líder / Coordinador
+                      </label>
+                      <input
+                        type="text"
+                        list="lideres-sugeridos-nacional"
+                        readOnly={!isAdminUnlocked}
+                        value={newStoreLeader}
+                        onChange={(e) => setNewStoreLeader(e.target.value)}
+                        placeholder="Nombre del líder..."
+                        className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
+                      />
+                    </div>
+                    <div className="col-span-6 sm:col-span-6">
                       <label className="block text-[11px] font-bold text-slate-950 mb-1">
                         Nombre Tienda
                       </label>
                       <input
                         type="text"
+                        readOnly={!isAdminUnlocked}
                         value={newStoreName}
                         onChange={(e) => setNewStoreName(e.target.value)}
-                        placeholder="Ej. Q180"
+                        placeholder="Ej. Q160 - Bogotá - CC..."
                         className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
                       />
                     </div>
@@ -7611,33 +8595,67 @@ export default function App() {
                       </label>
                       <input
                         type="tel"
+                        readOnly={!isAdminUnlocked}
                         value={newStorePhone}
                         onChange={(e) => setNewStorePhone(e.target.value)}
                         placeholder="300..."
                         className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-950"
                       />
                     </div>
-                    <div className="col-span-12 flex justify-end">
+                    <div className="col-span-12 sm:col-span-3">
                       <button
                         type="submit"
-                        className="w-full sm:w-auto px-4 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="w-full px-3 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <Plus className="w-4 h-4" />
-                        <span>Agregar tienda</span>
+                        <span>Agregar</span>
                       </button>
                     </div>
                   </div>
                 </form>
 
-                {/* LISTADO EDITABLE DE TIENDAS ACTIVAS + NÚMERO WHATSAPP */}
+                <datalist id="lideres-sugeridos-nacional">
+                  {allLeadersList.map((ld) => (
+                    <option key={ld} value={ld} />
+                  ))}
+                </datalist>
+
+                {/* BUSCADOR Y FILTRO DE LÍDER PARA EDITAR LAS 182 TIENDAS */}
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between text-[11px] font-extrabold uppercase text-slate-700 px-1">
-                    <span>Tiendas activas ({activeCatalogStores.length})</span>
-                    <span className="hidden sm:inline">Canal · Código · Nombre · WhatsApp</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={paramsStoreSearch}
+                        onChange={(e) => setParamsStoreSearch(e.target.value)}
+                        placeholder="Buscar tienda (código o ciudad)..."
+                        className="w-full pl-8 pr-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-slate-950"
+                      />
+                    </div>
+                    <select
+                      value={paramsLeaderFilter}
+                      onChange={(e) => setParamsLeaderFilter(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-950 cursor-pointer"
+                    >
+                      <option value="ALL">
+                        Todos los líderes ({activeCatalogStores.length} tiendas)
+                      </option>
+                      {allLeadersList.map((ld) => (
+                        <option key={ld} value={ld}>
+                          {ld}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
-                    {activeCatalogStores.map((st, idx) => {
+                  <div className="flex items-center justify-between text-[11px] font-extrabold uppercase text-slate-700 px-1">
+                    <span>Mostrando {paramsFilteredStores.length} tienda(s)</span>
+                    <span className="hidden sm:inline">Canal · Código · Nombre · Líder · WA</span>
+                  </div>
+
+                  <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+                    {paramsFilteredStores.map((st, idx) => {
                       const codeInputVal =
                         codeDrafts[st.id] !== undefined ? codeDrafts[st.id] : st.id;
                       const phoneVal =
@@ -7647,77 +8665,104 @@ export default function App() {
                       return (
                         <div
                           key={st.id}
-                          className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-slate-50/80 border border-slate-200"
+                          className="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200 space-y-1.5"
                         >
-                          <div className="col-span-5 sm:col-span-2">
-                            <select
-                              value={config.storeCanals?.[st.id] || st.canal}
-                              onChange={(e) =>
-                                handleUpdateStoreCanal(st.id, e.target.value)
-                              }
-                              className="w-full px-1.5 py-1.5 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
-                            >
-                              <option value="FQ">FQ</option>
-                              <option value="Q">Q</option>
-                            </select>
-                          </div>
-
-                          <div className="col-span-5 sm:col-span-2">
-                            <input
-                              type="text"
-                              value={codeInputVal}
-                              onChange={(e) =>
-                                setCodeDrafts((prev) => ({
-                                  ...prev,
-                                  [st.id]: e.target.value,
-                                }))
-                              }
-                              onBlur={() => handleCommitStoreCodeRename(st.id)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleCommitStoreCodeRename(st.id);
+                          <div className="grid grid-cols-12 gap-1.5 items-center">
+                            <div className="col-span-3 sm:col-span-2">
+                              <select
+                                disabled={!isAdminUnlocked}
+                                value={config.storeCanals?.[st.id] || st.canal}
+                                onChange={(e) =>
+                                  handleUpdateStoreCanal(st.id, e.target.value)
                                 }
-                              }}
-                              title={`Tienda #${idx + 1}: edita código y sal del campo`}
-                              className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg font-extrabold text-xs uppercase text-slate-950"
-                            />
+                                className="w-full px-1 py-1 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
+                              >
+                                <option value="Q">Q</option>
+                                <option value="QST">QST</option>
+                                <option value="FQ">FQ</option>
+                                <option value="FT">FT</option>
+                              </select>
+                            </div>
+
+                            <div className="col-span-4 sm:col-span-3">
+                              <input
+                                type="text"
+                                readOnly={!isAdminUnlocked}
+                                value={codeInputVal}
+                                onChange={(e) => {
+                                  if (!isAdminUnlocked) return;
+                                  setCodeDrafts((prev) => ({
+                                    ...prev,
+                                    [st.id]: e.target.value,
+                                  }));
+                                }}
+                                onBlur={() => handleCommitStoreCodeRename(st.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleCommitStoreCodeRename(st.id);
+                                  }
+                                }}
+                                title={`Tienda #${idx + 1}`}
+                                className="w-full px-2 py-1 bg-white border border-slate-300 rounded-lg font-extrabold text-xs uppercase text-slate-950"
+                              />
+                            </div>
+
+                            <div className="col-span-4 sm:col-span-6">
+                              <input
+                                type="text"
+                                readOnly={!isAdminUnlocked}
+                                value={config.storeNames[st.id] ?? st.name}
+                                onChange={(e) =>
+                                  handleUpdateStoreName(st.id, e.target.value)
+                                }
+                                placeholder="Nombre tienda"
+                                className="w-full px-2 py-1 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
+                              />
+                            </div>
+
+                            <div className="col-span-1 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveStore(st.id)}
+                                title={`Quitar ${st.id}`}
+                                className="p-1 rounded-lg text-slate-500 hover:text-[#E11D48] hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
 
-                          <div className="col-span-2 sm:col-span-1 sm:order-last flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveStore(st.id)}
-                              title={`Quitar tienda ${config.storeNames[st.id] || st.id}`}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#E11D48] hover:bg-rose-50 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-
-                          <div className="col-span-6 sm:col-span-3">
-                            <input
-                              type="text"
-                              value={config.storeNames[st.id] ?? st.name}
-                              onChange={(e) =>
-                                handleUpdateStoreName(st.id, e.target.value)
-                              }
-                              placeholder="Nombre tienda"
-                              className="w-full px-2 py-1.5 bg-sky-50 border border-sky-200 rounded-lg font-bold text-xs text-slate-950"
-                            />
-                          </div>
-
-                          <div className="col-span-6 sm:col-span-4 relative">
-                            <Phone className="w-3 h-3 text-emerald-700 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              type="tel"
-                              value={phoneVal}
-                              onChange={(e) =>
-                                handleUpdateStorePhone(st.id, e.target.value)
-                              }
-                              placeholder="WhatsApp (300...)"
-                              className="w-full pl-6 pr-2 py-1.5 bg-emerald-50/50 border border-emerald-200 rounded-lg font-bold text-xs text-slate-950"
-                            />
+                          <div className="grid grid-cols-12 gap-1.5 items-center">
+                            <div className="col-span-7">
+                              <select
+                                disabled={!isAdminUnlocked}
+                                value={config.storeLeaders?.[st.id] || st.leader}
+                                onChange={(e) =>
+                                  handleUpdateStoreLeader(st.id, e.target.value)
+                                }
+                                className="w-full px-2 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-slate-800"
+                              >
+                                {allLeadersList.map((ld) => (
+                                  <option key={ld} value={ld}>
+                                    {ld}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="col-span-5 relative">
+                              <Phone className="w-3 h-3 text-emerald-700 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="tel"
+                                readOnly={!isAdminUnlocked}
+                                value={phoneVal}
+                                onChange={(e) =>
+                                  handleUpdateStorePhone(st.id, e.target.value)
+                                }
+                                placeholder="WhatsApp..."
+                                className="w-full pl-6 pr-2 py-1 bg-emerald-50/50 border border-emerald-200 rounded-lg font-bold text-[11px] text-slate-950"
+                              />
+                            </div>
                           </div>
                         </div>
                       );
@@ -7731,7 +8776,7 @@ export default function App() {
                       className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold bg-[#0F172A] hover:bg-slate-800 text-white cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
-                      <span>Guardar tiendas y WhatsApp</span>
+                      <span>Guardar maestro nacional</span>
                     </button>
                   </div>
                 </div>
@@ -7748,7 +8793,6 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* RESUMEN DE FESTIVOS OFICIALES DE COLOMBIA DEL MES */}
                 <div className="px-3.5 py-2 bg-amber-50/70 border-b border-amber-200 flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className="font-extrabold text-amber-950 uppercase inline-flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5 text-amber-700" />
@@ -7805,6 +8849,7 @@ export default function App() {
                       <input
                         type="text"
                         list="eventos-comerciales-sugeridos"
+                        readOnly={!isAdminUnlocked}
                         value={weeklyEventText}
                         onChange={(e) => setWeeklyEventText(e.target.value)}
                         placeholder="Ej: 2x1 Jeans, Black Days..."
@@ -7819,6 +8864,7 @@ export default function App() {
                         type="number"
                         min={1}
                         max={daysCount}
+                        readOnly={!isAdminUnlocked}
                         value={weekStartDay}
                         onChange={(e) => setWeekStartDay(Number(e.target.value))}
                         className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-center text-slate-950"
@@ -7832,6 +8878,7 @@ export default function App() {
                         type="number"
                         min={1}
                         max={daysCount}
+                        readOnly={!isAdminUnlocked}
                         value={weekEndDay}
                         onChange={(e) => setWeekEndDay(Number(e.target.value))}
                         className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-center text-slate-950"
@@ -7914,12 +8961,14 @@ export default function App() {
                             <input
                               type="text"
                               list="eventos-comerciales-sugeridos"
+                              readOnly={!isAdminUnlocked}
                               value={
                                 eventsMap[d.day] !== undefined
                                   ? eventsMap[d.day]
                                   : d.event
                               }
                               onChange={(e) => {
+                                if (!isAdminUnlocked) return;
                                 setEventsMap({
                                   ...eventsMap,
                                   [d.day]: e.target.value,
@@ -7961,38 +9010,43 @@ export default function App() {
       </footer>
 
       {/* BOTONES FLOTANTES: COACH IA (ARRIBA) + SOLO LOGO WHATSAPP (ABAJO) */}
-      {!aiModalOpen && !whatsappModalOpen && !bulkModalOpen && !clearModalOpen && (
-        <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setFilesMenuOpen(false);
-              setAiModalOpen(true);
-            }}
-            aria-label="Pregúntale a la IA"
-            title="Pregúntale a la IA · Coach SERVICE 360° e Historia del mes"
-            className="group relative flex items-center justify-center w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[#0D9488] hover:bg-teal-700 text-white shadow-xl hover:shadow-2xl ring-4 ring-white/90 transition-all hover:scale-105 cursor-pointer"
-          >
-            <Sparkles className="w-6 h-6" />
-            <span className="pointer-events-none hidden sm:block absolute right-16 whitespace-nowrap px-3 py-1.5 rounded-lg bg-[#0F172A] text-white text-xs font-extrabold shadow-lg opacity-0 group-hover:opacity-100 transition-opacity">
-              Pregúntale a la IA
-            </span>
-          </button>
+      {!aiModalOpen &&
+        !whatsappModalOpen &&
+        !bulkModalOpen &&
+        !clearModalOpen &&
+        !pinModalOpen && (
+          <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setFilesMenuOpen(false);
+                setAiModalOpen(true);
+              }}
+              aria-label="Pregúntale a la IA"
+              title="Pregúntale a la IA · Coach SERVICE 360° e Historia del mes"
+              className="group relative flex items-center justify-center w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[#0D9488] hover:bg-teal-700 text-white shadow-xl hover:shadow-2xl ring-4 ring-white/90 transition-all hover:scale-105 cursor-pointer"
+            >
+              <Sparkles className="w-6 h-6" />
+              <span className="pointer-events-none hidden sm:block absolute right-16 whitespace-nowrap px-3 py-1.5 rounded-lg bg-[#0F172A] text-white text-xs font-extrabold shadow-lg opacity-0 group-hover:opacity-100 transition-opacity">
+                Pregúntale a la IA
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setFilesMenuOpen(false);
-              setWhatsappModalOpen(true);
-            }}
-            aria-label="Enviar WhatsApp"
-            title="Abrir Centro de Envío WhatsApp"
-            className="group relative flex items-center justify-center w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] text-white shadow-xl hover:shadow-2xl ring-4 ring-white/90 transition-all hover:scale-105 cursor-pointer"
-          >
-            <WhatsAppLogoSvg className="w-7 h-7" />
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => {
+                setFilesMenuOpen(false);
+                setWhatsappModalOpen(true);
+              }}
+              aria-label="Enviar WhatsApp"
+              title="Abrir Centro de Envío WhatsApp"
+              className="group relative flex items-center justify-center w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] text-white shadow-xl hover:shadow-2xl ring-4 ring-white/90 transition-all hover:scale-105 cursor-pointer"
+            >
+              <WhatsAppLogoSvg className="w-7 h-7" />
+            </button>
+          </div>
+        )}
     </div>
   );
 }
+
