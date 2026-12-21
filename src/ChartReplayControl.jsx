@@ -1,70 +1,66 @@
-  import React, { useState, useEffect } from 'react';
-import { Play, Pause, RotateCcw, X } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Play, Pause, RotateCcw } from 'lucide-react';
+import { getShortLeaderName } from './data';
 
-export function useChartReplay(startDay, endDay, stepMs = 420) {
+export function useChartReplay(startDay, endDay, stepMs = 380) {
+  const safeStart = Math.max(1, Number(startDay) || 1);
+  const safeEnd = Math.max(safeStart, Number(endDay) || safeStart);
+
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentDay, setCurrentDay] = useState(null);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [currentDay, setCurrentDay] = useState(safeEnd);
 
-  const canReplay = Number(endDay) > Number(startDay);
-
-  // Reinicia automáticamente si cambia el rango de fechas o el mes
   useEffect(() => {
     setIsPlaying(false);
-    setCurrentDay(null);
-  }, [startDay, endDay]);
+    setHasStarted(false);
+    setCurrentDay(safeEnd);
+  }, [safeStart, safeEnd]);
 
   useEffect(() => {
-    if (!isPlaying || !canReplay) return undefined;
-
-    const timer = setInterval(() => {
-      setCurrentDay((prev) => {
-        const base = prev === null ? startDay : prev;
-        if (base >= endDay) {
+    if (!isPlaying) return;
+    if (currentDay >= safeEnd) {
+      setIsPlaying(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setCurrentDay((d) => {
+        const next = d + 1;
+        if (next >= safeEnd) {
           setIsPlaying(false);
-          return endDay;
-        }
-        const next = base + 1;
-        if (next >= endDay) {
-          setIsPlaying(false);
+          return safeEnd;
         }
         return next;
       });
     }, stepMs);
+    return () => clearTimeout(timer);
+  }, [isPlaying, currentDay, safeEnd, stepMs]);
 
-    return () => clearInterval(timer);
-  }, [isPlaying, startDay, endDay, stepMs, canReplay]);
+  const togglePlay = useCallback(() => {
+    if (safeEnd <= safeStart) return;
+    setIsPlaying((prev) => {
+      if (prev) return false;
+      setHasStarted(true);
+      setCurrentDay((curr) => (curr >= safeEnd ? safeStart : curr));
+      return true;
+    });
+  }, [safeStart, safeEnd]);
 
-  const togglePlay = () => {
-    if (!canReplay) return;
-    if (isPlaying) {
-      setIsPlaying(false);
-      return;
-    }
-    if (currentDay === null || currentDay >= endDay) {
-      setCurrentDay(startDay);
-    }
-    setIsPlaying(true);
-  };
-
-  const replayFromStart = () => {
-    if (!canReplay) return;
-    setCurrentDay(startDay);
-    setIsPlaying(true);
-  };
-
-  const reset = () => {
+  const reset = useCallback(() => {
     setIsPlaying(false);
-    setCurrentDay(null);
-  };
+    setHasStarted(false);
+    setCurrentDay(safeEnd);
+  }, [safeEnd]);
+
+  const isActive = isPlaying || (hasStarted && currentDay < safeEnd);
+  const activeEndDay = isActive ? currentDay : safeEnd;
 
   return {
     isPlaying,
+    isActive,
     currentDay,
-    isActive: currentDay !== null,
-    activeEndDay: currentDay !== null ? currentDay : endDay,
-    canReplay,
+    activeEndDay,
+    canReplay: safeEnd > safeStart,
     togglePlay,
-    replayFromStart,
     reset,
   };
 }
@@ -75,108 +71,74 @@ export function ChartReplayButton({
   endDay,
   label = 'Ver avance',
 }) {
-  if (!replay?.canReplay) return null;
+  if (!replay || !replay.canReplay) return null;
 
-  if (!replay.isActive) {
-    return (
+  return (
+    <div className="inline-flex items-center gap-1.5">
       <button
         type="button"
         onClick={replay.togglePlay}
-        title="Reproducir evolución día a día en este gráfico"
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-teal-50 hover:bg-[#0D9488] text-[#0D9488] hover:text-white border border-teal-200 hover:border-[#0D9488] text-[11px] font-extrabold transition-all cursor-pointer shrink-0"
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer ${
+          replay.isPlaying
+            ? 'bg-[#0F172A] text-white shadow-xs'
+            : 'bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300'
+        }`}
       >
-        <Play className="w-3 h-3 fill-current" />
-        <span>{label}</span>
-      </button>
-    );
-  }
-
-  const finished = !replay.isPlaying && replay.currentDay >= endDay;
-
-  return (
-    <div className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-slate-50 border border-teal-300 shadow-2xs shrink-0">
-      <span className="inline-flex items-center gap-1.5 px-1.5 text-[11px] font-extrabold text-slate-950 whitespace-nowrap">
-        <span
-          className={`w-2 h-2 rounded-full ${
-            replay.isPlaying ? 'bg-[#0D9488] animate-pulse' : 'bg-slate-400'
-          }`}
-        />
-        <span>
-          {String(replay.currentDay).padStart(2, '0')} {monthShort}
-          <span className="text-slate-500 font-semibold">
-            /{String(endDay).padStart(2, '0')}
-          </span>
-        </span>
-      </span>
-
-      <button
-        type="button"
-        onClick={finished ? replay.replayFromStart : replay.togglePlay}
-        title={
-          finished
-            ? 'Repetir avance'
-            : replay.isPlaying
-            ? 'Pausar'
-            : 'Continuar'
-        }
-        className="p-1 rounded-full bg-[#0D9488] hover:bg-teal-700 text-white transition-colors cursor-pointer"
-      >
-        {finished ? (
-          <RotateCcw className="w-3 h-3" />
-        ) : replay.isPlaying ? (
-          <Pause className="w-3 h-3 fill-current" />
+        {replay.isPlaying ? (
+          <>
+            <Pause className="w-3 h-3" />
+            <span>
+              Día {String(replay.currentDay).padStart(2, '0')} {monthShort}
+            </span>
+          </>
         ) : (
-          <Play className="w-3 h-3 fill-current" />
+          <>
+            <Play className="w-3 h-3 fill-current" />
+            <span>
+              {replay.isActive
+                ? `Seguir (${String(replay.currentDay).padStart(2, '0')} ${monthShort})`
+                : label}
+            </span>
+          </>
         )}
       </button>
 
-      <button
-        type="button"
-        onClick={replay.reset}
-        title="Volver a vista fija completa"
-        className="p-1 rounded-full text-slate-500 hover:text-slate-950 hover:bg-slate-200 transition-colors cursor-pointer"
-      >
-        <X className="w-3 h-3" />
-      </button>
+      {replay.isActive && (
+        <button
+          type="button"
+          onClick={replay.reset}
+          title={`Volver al cierre (Día ${endDay})`}
+          className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 cursor-pointer"
+        >
+          <RotateCcw className="w-3 h-3" />
+        </button>
+      )}
     </div>
   );
 }
 
-export function maskDailySeries(data, activeEndDay, fields = []) {
-  return (data || []).map((row) => {
+export function maskDailySeries(series, activeEndDay, valueKeys = []) {
+  return (series || []).map((row) => {
     const dayNum = Number(row.day);
     if (dayNum <= activeEndDay) return row;
-    const copy = { ...row };
-    fields.forEach((f) => {
-      copy[f] = null;
+    const masked = { ...row };
+    valueKeys.forEach((k) => {
+      masked[k] = null;
     });
-    return copy;
+    return masked;
   });
 }
 
-export function computeFixedMaxDomain(data, keys = [], padRatio = 1.12) {
+export function computeFixedMaxDomain(series, valueKeys = [], padFactor = 1.12) {
   let maxVal = 0;
-  (data || []).forEach((row) => {
-    keys.forEach((k) => {
+  (series || []).forEach((row) => {
+    valueKeys.forEach((k) => {
       const n = Number(row?.[k]);
       if (Number.isFinite(n) && n > maxVal) maxVal = n;
     });
   });
-  if (maxVal <= 0) return [0, 'auto'];
-  const padded = maxVal * padRatio;
-  if (padded < 10) return [0, Number(padded.toFixed(1))];
-  return [0, Math.ceil(padded)];
-}
-
-function computeSignedDomainLocal(values, minPad = 10) {
-  const nums = (values || []).map((v) => Number(v) || 0);
-  const minVal = Math.min(0, ...nums);
-  const maxVal = Math.max(0, ...nums);
-  const span = Math.max(maxVal - minVal, minPad);
-  const left = minVal < 0 ? Math.floor(minVal - span * 0.42) : 0;
-  const right =
-    maxVal > 0 ? Math.ceil(maxVal + span * 0.38) : Math.ceil(minPad * 0.5);
-  return [left, right];
+  if (maxVal <= 0) return [0, 10];
+  return [0, Math.ceil(maxVal * padFactor)];
 }
 
 export function computeRankingReplayData({
@@ -190,116 +152,147 @@ export function computeRankingReplayData({
   rankingIndicator,
   isMobile,
   isReplayActive,
+  groupByLeader = false,
 }) {
   const isSignedMetric =
     rankingIndicator === 'debt' || rankingIndicator === 'varSalesYoY';
 
-  const eligibleStores = (visibleStores || []).filter((st) => {
-    const stCanal = config?.storeCanals?.[st.id] || st.canal;
-    if (rankingIndicator === 'conversion' && stCanal === 'FQ') return false;
-    return true;
-  });
+  const calcEntities = (endLimit) => {
+    const startIdx = Math.max(0, (Number(startDay) || 1) - 1);
+    const endIdx = Math.max(startIdx, (Number(endLimit) || 1) - 1);
 
-  const extractMetricFromTotals = (t, hasSensor) => {
-    switch (rankingIndicator) {
-      case 'sales':
-        return Number((t.sales / 1_000_000).toFixed(2));
-      case 'compliance':
-        return Number((t.ppto > 0 ? (t.sales / t.ppto) * 100 : 0).toFixed(1));
-      case 'varSalesYoY':
-        return Number(
-          (t.salesLY > 0 ? ((t.sales - t.salesLY) / t.salesLY) * 100 : 0).toFixed(
-            1
-          )
-        );
-      case 'conversion':
-        return hasSensor && t.traffic > 0
-          ? Number(((t.tickets / t.traffic) * 100).toFixed(1))
+    const calcValue = (agg) => {
+      if (rankingIndicator === 'sales') {
+        return Number((agg.sales / 1_000_000).toFixed(1));
+      }
+      if (rankingIndicator === 'compliance') {
+        return agg.ppto > 0 ? Number(((agg.sales / agg.ppto) * 100).toFixed(1)) : 0;
+      }
+      if (rankingIndicator === 'varSalesYoY') {
+        return agg.salesLY > 0
+          ? Number((((agg.sales - agg.salesLY) / agg.salesLY) * 100).toFixed(1))
           : 0;
-      case 'apf':
-        return Number((t.tickets > 0 ? t.units / t.tickets : 0).toFixed(2));
-      case 'ppf':
-        return Number(
-          ((t.tickets > 0 ? t.sales / t.tickets : 0) / 1000).toFixed(1)
-        );
-      case 'ppa':
-        return Number(
-          ((t.units > 0 ? t.sales / t.units : 0) / 1000).toFixed(1)
-        );
-      case 'debt':
-        return Number(((t.sales - t.ppto) / 1_000_000).toFixed(2));
-      default:
-        return 0;
-    }
-  };
-
-  const rows = [];
-  const allSampledValues = [];
-
-  eligibleStores.forEach((st) => {
-    const stCanal = config?.storeCanals?.[st.id] || st.canal;
-    const hasSensor = stCanal !== 'FQ';
-    const stName = config?.storeNames?.[st.id] || st.name;
-    const storeRows = recordsStores?.[st.id] || [];
-
-    const running = {
-      ppto: 0,
-      sales: 0,
-      units: 0,
-      tickets: 0,
-      traffic: 0,
-      salesLY: 0,
+      }
+      if (rankingIndicator === 'conversion') {
+        return agg.sensorTraffic > 0
+          ? Number(((agg.sensorTickets / agg.sensorTraffic) * 100).toFixed(1))
+          : 0;
+      }
+      if (rankingIndicator === 'apf') {
+        return agg.tickets > 0 ? Number((agg.units / agg.tickets).toFixed(2)) : 0;
+      }
+      if (rankingIndicator === 'ppf') {
+        return agg.tickets > 0
+          ? Number((agg.sales / agg.tickets / 1000).toFixed(0))
+          : 0;
+      }
+      if (rankingIndicator === 'ppa') {
+        return agg.units > 0
+          ? Number((agg.sales / agg.units / 1000).toFixed(0))
+          : 0;
+      }
+      if (rankingIndicator === 'debt') {
+        return Number(((agg.sales - agg.ppto) / 1_000_000).toFixed(1));
+      }
+      return 0;
     };
 
-    let activeVal = 0;
-
-    for (let d = startDay; d <= fullEndDay; d++) {
-      const idx = d - 1;
-      if (dailyAll?.[idx]?.matchesFilter && storeRows[idx]) {
-        const r = storeRows[idx];
-        running.ppto += Number(r.ppto) || 0;
-        running.sales += Number(r.sales) || 0;
-        running.units += Number(r.units) || 0;
-        running.tickets += Number(r.tickets) || 0;
-        running.traffic += Number(r.traffic) || 0;
-        running.salesLY += Number(r.salesLY) || 0;
-      }
-
-      if (isReplayActive || d === activeEndDay) {
-        const valAtD = extractMetricFromTotals(running, hasSensor);
-        if (isReplayActive) {
-          allSampledValues.push(valAtD);
+    if (groupByLeader) {
+      const leaderBuckets = {};
+      (visibleStores || []).forEach((st) => {
+        const leaderName = config?.storeLeaders?.[st.id] || st.leader || 'Sin Líder';
+        if (!leaderBuckets[leaderName]) {
+          leaderBuckets[leaderName] = {
+            id: leaderName,
+            name: getShortLeaderName(leaderName),
+            ppto: 0,
+            sales: 0,
+            units: 0,
+            tickets: 0,
+            salesLY: 0,
+            sensorTickets: 0,
+            sensorTraffic: 0,
+          };
         }
-        if (d === activeEndDay) {
-          activeVal = valAtD;
+        const b = leaderBuckets[leaderName];
+        const rows = recordsStores?.[st.id] || [];
+        for (let idx = startIdx; idx <= endIdx; idx++) {
+          if (dailyAll?.[idx] && !dailyAll[idx].matchesFilter) continue;
+          const r = rows[idx];
+          if (!r) continue;
+          b.ppto += Number(r.ppto) || 0;
+          b.sales += Number(r.sales) || 0;
+          b.units += Number(r.units) || 0;
+          b.tickets += Number(r.tickets) || 0;
+          b.salesLY += Number(r.salesLY) || 0;
+          if ((Number(r.traffic) || 0) > 0) {
+            b.sensorTickets += Number(r.tickets) || 0;
+            b.sensorTraffic += Number(r.traffic) || 0;
+          }
         }
-      }
+      });
+
+      return Object.values(leaderBuckets)
+        .map((b) => ({
+          id: b.id,
+          name: b.name,
+          valor: calcValue(b),
+        }))
+        .sort((a, b) => b.valor - a.valor);
     }
 
-    if (!isReplayActive) {
-      allSampledValues.push(activeVal);
-    }
+    return (visibleStores || [])
+      .map((st) => {
+        const rows = recordsStores?.[st.id] || [];
+        const agg = {
+          ppto: 0,
+          sales: 0,
+          units: 0,
+          tickets: 0,
+          salesLY: 0,
+          sensorTickets: 0,
+          sensorTraffic: 0,
+        };
+        for (let idx = startIdx; idx <= endIdx; idx++) {
+          if (dailyAll?.[idx] && !dailyAll[idx].matchesFilter) continue;
+          const r = rows[idx];
+          if (!r) continue;
+          agg.ppto += Number(r.ppto) || 0;
+          agg.sales += Number(r.sales) || 0;
+          agg.units += Number(r.units) || 0;
+          agg.tickets += Number(r.tickets) || 0;
+          agg.salesLY += Number(r.salesLY) || 0;
+          if ((Number(r.traffic) || 0) > 0) {
+            agg.sensorTickets += Number(r.tickets) || 0;
+            agg.sensorTraffic += Number(r.traffic) || 0;
+          }
+        }
+        const fullLabel = config?.storeNames?.[st.id] || st.name || st.id;
+        return {
+          id: st.id,
+          name: isMobile ? st.id : fullLabel.slice(0, 26),
+          valor: calcValue(agg),
+        };
+      })
+      .sort((a, b) => b.valor - a.valor);
+  };
 
-    rows.push({
-      id: st.id,
-      name: isMobile ? stName : `[${stCanal}] ${stName}`,
-      valor: activeVal,
-    });
-  });
-
-  rows.sort((a, b) => b.valor - a.valor);
+  const rows = calcEntities(activeEndDay);
+  const domainSource = isReplayActive ? calcEntities(fullEndDay) : rows;
+  const vals = domainSource.map((r) => Number(r.valor) || 0);
 
   let domain;
   if (isSignedMetric) {
-    domain = computeSignedDomainLocal(allSampledValues, 10);
-  } else if (isReplayActive) {
-    const maxV = Math.max(0, ...allSampledValues);
-    domain =
-      maxV > 0
-        ? [0, maxV < 10 ? Number((maxV * 1.15).toFixed(1)) : Math.ceil(maxV * 1.12)]
-        : [0, 'auto'];
+    const minV = Math.min(0, ...vals);
+    const maxV = Math.max(0, ...vals);
+    const span = Math.max(maxV - minV, rankingIndicator === 'debt' ? 8 : 20);
+    domain = [
+      minV < 0 ? Math.floor(minV - span * 0.38) : 0,
+      maxV > 0 ? Math.ceil(maxV + span * 0.35) : Math.ceil(span * 0.4),
+    ];
   } else {
-    domain = [0, 'auto'];
+    const maxV = Math.max(0, ...vals);
+    domain = [0, maxV > 0 ? Math.ceil(maxV * 1.18) : 10];
   }
 
   return { rows, domain, isSignedMetric };
