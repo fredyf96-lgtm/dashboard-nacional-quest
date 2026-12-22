@@ -957,7 +957,7 @@ export function parseNationalPivotBudgetFromExcel(
 }
 
 // ============================================================================
-// PARSER 2: TRÁFICO MASIVO (Fecha | Tienda | Codigo Tienda | Entradas | Venta | Facturas | Articulos...)
+// PARSER 2: TRÁFICO MASIVO (SOPORTA AÑO ACTUAL Y AÑO ANTERIOR LY POR FECHA)
 // ============================================================================
 
 export function parseTrafficReportFromExcel(
@@ -978,7 +978,6 @@ export function parseTrafficReportFromExcel(
 
   const matchStore = buildStoreMatcher(catalogStores, storeNames);
 
-  // Detectar columnas dinámicamente
   let headerIdx = -1;
   let cols = {
     fecha: 0,
@@ -1012,7 +1011,6 @@ export function parseTrafficReportFromExcel(
 
   const parseDateDay = (rawDate) => {
     const s = String(rawDate || '').trim();
-    // DD/MM/YYYY o DD-MM-YYYY
     const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
     if (dmy) {
       const d = Number(dmy[1]);
@@ -1021,7 +1019,6 @@ export function parseTrafficReportFromExcel(
       if (y < 100) y += 2000;
       return { day: d, month: m, year: y };
     }
-    // YYYY-MM-DD
     const ymd = s.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
     if (ymd) {
       return {
@@ -1033,16 +1030,22 @@ export function parseTrafficReportFromExcel(
     return null;
   };
 
+  const targetYr = Number(targetYear);
+  const prevYr = targetYr - 1;
+  const maxDaysInTarget = getDaysInMonth(targetYr, targetMonth);
+
   const updatesByStoreDay = {};
   const matchedRows = [];
   const unmatchedLabels = [];
   const daysSet = new Set();
   const wrongMonthCount = { count: 0 };
+  let countCurrent = 0;
+  let countLY = 0;
   let totalEntradas = 0;
+  let totalEntradasLY = 0;
   let totalSales = 0;
 
   const startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-  const maxDaysInTarget = getDaysInMonth(targetYear, targetMonth);
 
   for (let i = startRow; i < lines.length; i++) {
     const cells = lines[i].split('\t');
@@ -1057,12 +1060,18 @@ export function parseTrafficReportFromExcel(
 
     const parsedDt = parseDateDay(rawDate);
     let dayNum = null;
+    let isLY = false;
+
     if (parsedDt) {
-      if (parsedDt.month !== Number(targetMonth) || parsedDt.year !== Number(targetYear)) {
+      if (
+        parsedDt.month !== Number(targetMonth) ||
+        (parsedDt.year !== targetYr && parsedDt.year !== prevYr)
+      ) {
         wrongMonthCount.count += 1;
         continue;
       }
       dayNum = parsedDt.day;
+      isLY = parsedDt.year === prevYr;
     }
 
     if (!dayNum || dayNum < 1 || dayNum > maxDaysInTarget) continue;
@@ -1080,15 +1089,26 @@ export function parseTrafficReportFromExcel(
     const units = Math.max(0, Math.round(parseExcelNumber(cells[cols.articulos])));
 
     if (!updatesByStoreDay[st.id]) updatesByStoreDay[st.id] = {};
-    updatesByStoreDay[st.id][dayNum] = { traffic, sales, tickets, units };
+    if (!updatesByStoreDay[st.id][dayNum]) updatesByStoreDay[st.id][dayNum] = {};
+
+    if (isLY) {
+      updatesByStoreDay[st.id][dayNum].ly = { traffic, sales, tickets, units };
+      countLY += 1;
+      totalEntradasLY += traffic;
+    } else {
+      updatesByStoreDay[st.id][dayNum].current = { traffic, sales, tickets, units };
+      countCurrent += 1;
+      totalEntradas += traffic;
+      totalSales += sales;
+    }
 
     daysSet.add(dayNum);
-    totalEntradas += traffic;
-    totalSales += sales;
 
     matchedRows.push({
       day: dayNum,
       dateStr: rawDate,
+      year: isLY ? prevYr : targetYr,
+      isLY,
       storeId: st.id,
       storeName: storeNames[st.id] || st.name,
       leader: st.leader,
@@ -1102,7 +1122,9 @@ export function parseTrafficReportFromExcel(
   if (matchedRows.length === 0) {
     const hint =
       wrongMonthCount.count > 0
-        ? `Detectamos ${wrongMonthCount.count} filas de otro mes/año. Cambia el selector de mes arriba para que coincida con la columna Fecha.`
+        ? `Detectamos ${wrongMonthCount.count} filas de otro mes/año. Se aceptan fechas de ${getMonthLabel(
+            targetMonth
+          )} ${targetYr} (Actual) o ${prevYr} (Año Anterior LY).`
         : 'No se reconocieron tiendas válidas. Verifica que pegues las columnas Fecha, Tienda, Codigo Tienda y Entradas.';
     return { ok: false, error: hint };
   }
@@ -1114,7 +1136,10 @@ export function parseTrafficReportFromExcel(
     unmatchedLabels,
     daysDetected: Array.from(daysSet).sort((a, b) => a - b),
     storesUpdatedCount: Object.keys(updatesByStoreDay).length,
+    countCurrent,
+    countLY,
     totalEntradas,
+    totalEntradasLY,
     totalSales,
     wrongMonthSkipped: wrongMonthCount.count,
   };
