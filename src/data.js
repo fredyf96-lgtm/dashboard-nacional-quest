@@ -1146,6 +1146,87 @@ export function parseTrafficReportFromExcel(
 }
 
 // ============================================================================
+// REGISTROS ADICIONALES DE SUCURSAL PRINCIPAL (E-COMMERCE, OFICINA, LICITACIONES)
+// ============================================================================
+
+export const SUCURSAL_PRINCIPAL_STORES = [
+  {
+    id: '620',
+    canal: 'QST',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '620 - QST - E-Commerce',
+    phone: '',
+  },
+  {
+    id: '888',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '888 - Oficina Principal',
+    phone: '',
+  },
+  {
+    id: 'TM-TULUA',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: 'TIENDA MOVIL TULUA',
+    phone: '',
+  },
+  {
+    id: '604',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '604 - Licitaciones',
+    phone: '',
+  },
+  {
+    id: '603-A',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '603-Licitaciones Adriana G.',
+    phone: '',
+  },
+  {
+    id: '603-B',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '603 - Licitaciones Adriana G.',
+    phone: '',
+  },
+];
+
+function matchSucursalPrincipalRow(rawCell, catalogStores) {
+  const trimmed = String(rawCell || '').trim();
+  if (!trimmed) return null;
+  const norm = trimmed
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  let targetId = null;
+  // Distingue "603-Licitaciones..." (sin espacio) de "603 - Licitaciones..." (con espacio)
+  if (/^603\s*-\s*licitaciones/i.test(norm)) {
+    targetId = /^603-/.test(trimmed) ? '603-A' : '603-B';
+  } else if (/^604\b.*licitaciones/i.test(norm) || norm === '604') {
+    targetId = '604';
+  } else if (/^620\b/.test(norm) && norm.includes('commerce')) {
+    targetId = '620';
+  } else if (/^888\b/.test(norm) && norm.includes('oficina')) {
+    targetId = '888';
+  } else if (norm.includes('tienda movil tulua')) {
+    targetId = 'TM-TULUA';
+  }
+
+  if (!targetId) return null;
+  return catalogStores.find((s) => s.id === targetId) || null;
+}
+
+// ============================================================================
 // PARSER 3: INFORME DE VENTAS DIARIO (24 COLS POWER BI / QUEST + FORMATOS CLÁSICOS)
 // ============================================================================
 
@@ -1241,7 +1322,6 @@ export function parseDailySalesReportFromExcel(
         }
       });
 
-      // Fallback para encabezados cortos (ej. "Venta", "Unidades", "Facturas")
       rawCells.forEach((h, idx) => {
         if (!h || h.includes('%') || h.includes('cump') || h.includes('crec')) return;
         if (cols.sales === -1 && (h === 'venta' || h === 'ventas')) cols.sales = idx;
@@ -1268,13 +1348,14 @@ export function parseDailySalesReportFromExcel(
     const cells = lines[i].split('\t').map((c) => c.trim());
     if (cells.length < 3) continue;
 
-    // Buscar la celda con el nombre/código de la tienda
     let storeCellIdx = -1;
     let matchedStore = null;
     for (let c = 0; c < Math.min(4, cells.length); c++) {
       const candidate = cells[c];
       if (!candidate || normalizeTextSimple(candidate).startsWith('total')) continue;
-      const found = matchStore(candidate);
+      const found =
+        matchSucursalPrincipalRow(candidate, catalogStores) ||
+        matchStore(candidate);
       if (found) {
         matchedStore = found;
         storeCellIdx = c;
@@ -1320,8 +1401,6 @@ export function parseDailySalesReportFromExcel(
     } else {
       const nums = cells.slice(storeCellIdx + 1).map((c) => parseExcelNumber(c));
       if (nums.length >= 21) {
-        // Formato Nacional Power BI (24 columnas) pegado sin encabezado:
-        // [0] Ppto | [1] Venta | [7] Venta LY | [15] Unidades | [18] Cant. Inv LY | [20] Facturas | [21] Facturas LY
         ppto = Math.max(0, Math.round(nums[0] || 0));
         sales = Math.max(0, Math.round(nums[1] || 0));
         salesLY = Math.max(0, Math.round(nums[7] || 0));
@@ -1330,7 +1409,6 @@ export function parseDailySalesReportFromExcel(
         tickets = Math.max(0, Math.round(nums[20] || 0));
         ticketsLY = Math.max(0, Math.round(nums[21] || 0));
       } else if (nums.length >= 9) {
-        // Formato clásico 11 columnas
         ppto = Math.max(0, Math.round(nums[0] || 0));
         sales = Math.max(0, Math.round(nums[1] || 0));
         salesLY = Math.max(0, Math.round(nums[3] || 0));
@@ -1350,32 +1428,52 @@ export function parseDailySalesReportFromExcel(
       }
     }
 
-    updatesByStore[matchedStore.id] = {
-      ppto,
-      sales,
-      units,
-      tickets,
-      salesLY,
-      unitsLY,
-      ticketsLY,
-    };
+    // Si dos filas del Excel caen en el mismo ID, se suman en lugar de sobrescribirse
+    if (updatesByStore[matchedStore.id]) {
+      const prev = updatesByStore[matchedStore.id];
+      prev.ppto += ppto;
+      prev.sales += sales;
+      prev.units += units;
+      prev.tickets += tickets;
+      prev.salesLY += salesLY;
+      prev.unitsLY += unitsLY;
+      prev.ticketsLY += ticketsLY;
+
+      const existingRow = matchedRows.find((r) => r.storeId === matchedStore.id);
+      if (existingRow) {
+        existingRow.ppto = prev.ppto;
+        existingRow.sales = prev.sales;
+        existingRow.units = prev.units;
+        existingRow.tickets = prev.tickets;
+        existingRow.salesLY = prev.salesLY;
+      }
+    } else {
+      updatesByStore[matchedStore.id] = {
+        ppto,
+        sales,
+        units,
+        tickets,
+        salesLY,
+        unitsLY,
+        ticketsLY,
+      };
+      matchedRows.push({
+        storeId: matchedStore.id,
+        storeName: storeNames[matchedStore.id] || matchedStore.name,
+        leader: matchedStore.leader,
+        ppto,
+        sales,
+        units,
+        tickets,
+        salesLY,
+      });
+    }
 
     totals.ppto += ppto;
     totals.sales += sales;
     totals.units += units;
     totals.tickets += tickets;
     totals.salesLY += salesLY;
-
-    matchedRows.push({
-      storeId: matchedStore.id,
-      storeName: storeNames[matchedStore.id] || matchedStore.name,
-      leader: matchedStore.leader,
-      ppto,
-      sales,
-      units,
-      tickets,
-      salesLY,
-    });
   }
 
   if (matchedRows.length === 0) {
