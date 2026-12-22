@@ -30,19 +30,21 @@ export const CANAL_LABELS = {
   FT: 'Solo FT · Franquicias QST',
 };
 
-// IDs especiales de Sucursal Principal que no deben convertirse en QST###
+// IDs especiales de Sucursal Principal / E-Commerce que no deben convertirse en QST###
 const SPECIAL_STORE_IDS = new Set([
   '603-A',
   '603-B',
   '604',
+  '605',
   '620',
   '888',
   'TM-TULUA',
 ]);
 
-// Limpia registros previos si alguna versión anterior guardó 604/620/888 como QST###
+// Limpia registros previos si alguna versión anterior guardó 604/605/620/888 como QST###
 const LEGACY_BAD_ID_MAP = {
   QST604: '604',
+  QST605: '605',
   QST620: '620',
   QST888: '888',
 };
@@ -116,7 +118,7 @@ export function matchesCanalFilter(store, canalFilter) {
 }
 
 // ============================================================================
-// REGISTROS ADICIONALES DE SUCURSAL PRINCIPAL (E-COMMERCE, OFICINA, LICITACIONES)
+// REGISTROS ADICIONALES: SUCURSAL PRINCIPAL (6) + CAMILA BARRERA (1)
 // ============================================================================
 
 export const SUCURSAL_PRINCIPAL_STORES = [
@@ -153,6 +155,14 @@ export const SUCURSAL_PRINCIPAL_STORES = [
     phone: '',
   },
   {
+    id: '605',
+    canal: 'Q',
+    cia: '1',
+    leader: 'CAMILA BARRERA',
+    name: '605 - E-Commerce Venta Directa',
+    phone: '',
+  },
+  {
     id: '603-A',
     canal: 'Q',
     cia: '1',
@@ -170,8 +180,40 @@ export const SUCURSAL_PRINCIPAL_STORES = [
   },
 ];
 
+function matchSucursalPrincipalRow(rawCell, catalogStores) {
+  const trimmed = String(rawCell || '').trim();
+  if (!trimmed) return null;
+  const norm = trimmed
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  let targetId = null;
+  // Distingue "603-Licitaciones..." (sin espacio) de "603 - Licitaciones..." (con espacio)
+  if (/^603\s*-\s*licitaciones/i.test(norm)) {
+    targetId = /^603-/.test(trimmed) ? '603-A' : '603-B';
+  } else if (/^604\b.*licitaciones/i.test(norm) || norm === '604') {
+    targetId = '604';
+  } else if (
+    norm === '605' ||
+    (/^605\b/.test(norm) &&
+      (norm.includes('commerce') || norm.includes('venta directa')))
+  ) {
+    targetId = '605';
+  } else if (/^620\b/.test(norm) && norm.includes('commerce')) {
+    targetId = '620';
+  } else if (/^888\b/.test(norm) && norm.includes('oficina')) {
+    targetId = '888';
+  } else if (norm.includes('tienda movil tulua')) {
+    targetId = 'TM-TULUA';
+  }
+
+  if (!targetId) return null;
+  return catalogStores.find((s) => s.id === targetId) || null;
+}
+
 // ============================================================================
-// MAESTRO NACIONAL INICIAL (182 TIENDAS + 6 SUCURSAL PRINCIPAL = 188 REGISTROS)
+// MAESTRO NACIONAL INICIAL (182 TIENDAS + 7 CUENTAS ADICIONALES = 189 BASE)
 // ============================================================================
 
 const RAW_NATIONAL_MASTER = [
@@ -440,7 +482,7 @@ export function getEffectiveStores(config) {
     map.set(id, { id, canal, cia, leader, name, phone });
   });
 
-  // Garantiza que las 6 cuentas de SUCURSAL PRINCIPAL aparezcan en el filtro y en el maestro efectivo
+  // Garantiza que SUCURSAL PRINCIPAL (6) y CAMILA BARRERA (605) aparezcan en el filtro y en el maestro efectivo
   SUCURSAL_PRINCIPAL_STORES.forEach((sp) => {
     if (!map.has(sp.id)) {
       map.set(sp.id, {
@@ -1017,14 +1059,15 @@ export function parseNationalPivotBudgetFromExcel(
     if (rawLeader) lastValidLeader = rawLeader;
 
     const ciaVal = rawCia === '2' || rawCia === '1' ? rawCia : null;
+    const spMatch = matchSucursalPrincipalRow(rawDesc, SUCURSAL_PRINCIPAL_STORES);
     const codeFromDesc = extractStoreCodeFromText(rawDesc, ciaVal);
     const storeId =
-      codeFromDesc || normalizeStoreId(rawCo, ciaVal || '1');
+      spMatch?.id || codeFromDesc || normalizeStoreId(rawCo, ciaVal || '1');
 
     if (!storeId) continue;
 
-    const canal = inferCanalFromCode(storeId, ciaVal);
-    const finalCia = ciaVal || inferCiaFromCanal(canal);
+    const canal = spMatch?.canal || inferCanalFromCode(storeId, ciaVal);
+    const finalCia = spMatch?.cia || ciaVal || inferCiaFromCanal(canal);
 
     const prevStore = existingMap.get(storeId);
     if (!prevStore) newStoresCount += 1;
@@ -1258,32 +1301,6 @@ export function parseTrafficReportFromExcel(
     totalSales,
     wrongMonthSkipped: wrongMonthCount.count,
   };
-}
-
-function matchSucursalPrincipalRow(rawCell, catalogStores) {
-  const trimmed = String(rawCell || '').trim();
-  if (!trimmed) return null;
-  const norm = trimmed
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-
-  let targetId = null;
-  // Distingue "603-Licitaciones..." (sin espacio) de "603 - Licitaciones..." (con espacio)
-  if (/^603\s*-\s*licitaciones/i.test(norm)) {
-    targetId = /^603-/.test(trimmed) ? '603-A' : '603-B';
-  } else if (/^604\b.*licitaciones/i.test(norm) || norm === '604') {
-    targetId = '604';
-  } else if (/^620\b/.test(norm) && norm.includes('commerce')) {
-    targetId = '620';
-  } else if (/^888\b/.test(norm) && norm.includes('oficina')) {
-    targetId = '888';
-  } else if (norm.includes('tienda movil tulua')) {
-    targetId = 'TM-TULUA';
-  }
-
-  if (!targetId) return null;
-  return catalogStores.find((s) => s.id === targetId) || null;
 }
 
 // ============================================================================
