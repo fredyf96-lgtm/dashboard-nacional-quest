@@ -1323,7 +1323,7 @@ export default function App() {
       return;
     }
 
-    // 2. TRÁFICO MASIVO (Fecha | Tienda | Codigo | Entradas | Venta | Facturas | Articulos)
+   // 2. TRÁFICO MASIVO (Detecta automáticamente Año Actual y Año Anterior LY por Fecha)
     if (bulkMode === 'traffic_report') {
       if (!trafficReportPreview?.ok) return;
 
@@ -1342,19 +1342,38 @@ export default function App() {
             nextStores[storeId] = currentArr.map((row) => {
               const entry = daysObj[row.day];
               if (!entry) return row;
-              return {
-                ...row,
-                operated:
-                  entry.traffic > 0 || entry.sales > 0 ? true : row.operated,
-                traffic: entry.traffic,
-                ...(bulkTrafficIncludeSales
-                  ? {
-                      sales: entry.sales,
-                      tickets: entry.tickets,
-                      units: entry.units,
-                    }
-                  : {}),
-              };
+              let updated = { ...row };
+              if (entry.current) {
+                updated = {
+                  ...updated,
+                  operated:
+                    entry.current.traffic > 0 || entry.current.sales > 0
+                      ? true
+                      : updated.operated,
+                  traffic: entry.current.traffic,
+                  ...(bulkTrafficIncludeSales
+                    ? {
+                        sales: entry.current.sales,
+                        tickets: entry.current.tickets,
+                        units: entry.current.units,
+                      }
+                    : {}),
+                };
+              }
+              if (entry.ly) {
+                updated = {
+                  ...updated,
+                  trafficLY: entry.ly.traffic,
+                  ...(bulkTrafficIncludeSales
+                    ? {
+                        salesLY: entry.ly.sales,
+                        ticketsLY: entry.ly.tickets,
+                        unitsLY: entry.ly.units,
+                      }
+                    : {}),
+                };
+              }
+              return updated;
             });
           }
         );
@@ -1365,16 +1384,21 @@ export default function App() {
         trafficReportPreview.daysDetected.length === 1
           ? `día ${trafficReportPreview.daysDetected[0]}`
           : `${trafficReportPreview.daysDetected.length} días`;
+      const parts = [];
+      if (trafficReportPreview.countCurrent > 0) {
+        parts.push(`${config.year}: ${fmtInt(trafficReportPreview.totalEntradas)} entr.`);
+      }
+      if (trafficReportPreview.countLY > 0) {
+        parts.push(`LY ${config.year - 1}: ${fmtInt(trafficReportPreview.totalEntradasLY)} entr.`);
+      }
       showToast(
-        `Tráfico cargado en ${trafficReportPreview.storesUpdatedCount} tiendas (${daysTxt} · ${fmtInt(
-          trafficReportPreview.totalEntradas
-        )} entradas).`
+        `Tráfico cargado en ${trafficReportPreview.storesUpdatedCount} tiendas (${daysTxt} · ${parts.join(' | ')}).`
       );
       setBulkModalOpen(false);
       setBulkRawText('');
       return;
     }
-
+    
     // 3. PRESUPUESTO NACIONAL DESDE TABLA DINÁMICA (Lider | cia | co | Desc | Fechas...)
     if (bulkMode === 'pivot_budget') {
       if (!pivotBudgetPreview?.ok) return;
@@ -4536,9 +4560,31 @@ export default function App() {
                                 {trafficReportPreview.daysDetected.join(', ')}
                               </span>
                             </div>
-                            <div className="text-[11px] font-extrabold text-slate-950">
-                              Total Entradas: {fmtInt(trafficReportPreview.totalEntradas)}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-extrabold text-[#059669] flex items-center gap-1.5">
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>
+                                {trafficReportPreview.matchedRows.length} registros ·{' '}
+                                {trafficReportPreview.storesUpdatedCount} tiendas · Día(s):{' '}
+                                {trafficReportPreview.daysDetected.join(', ')}
+                              </span>
                             </div>
+                            <div className="text-[11px] font-extrabold text-slate-950 flex flex-wrap gap-2">
+                              {trafficReportPreview.countCurrent > 0 && (
+                                <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-950">
+                                  {config.year}: {fmtInt(trafficReportPreview.totalEntradas)} entr.
+                                </span>
+                              )}
+                              {trafficReportPreview.countLY > 0 && (
+                                <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-950">
+                                  LY {config.year - 1}: {fmtInt(trafficReportPreview.totalEntradasLY)} entr.
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="overflow-x-auto max-h-48 rounded-lg border border-emerald-200 bg-white">
+                            
                           </div>
 
                           <div className="overflow-x-auto max-h-48 rounded-lg border border-emerald-200 bg-white">
