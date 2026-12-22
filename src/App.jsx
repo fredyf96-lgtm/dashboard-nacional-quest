@@ -4560,15 +4560,6 @@ export default function App() {
                                 {trafficReportPreview.daysDetected.join(', ')}
                               </span>
                             </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="font-extrabold text-[#059669] flex items-center gap-1.5">
-                              <CheckCircle2 className="w-4 h-4" />
-                              <span>
-                                {trafficReportPreview.matchedRows.length} registros ·{' '}
-                                {trafficReportPreview.storesUpdatedCount} tiendas · Día(s):{' '}
-                                {trafficReportPreview.daysDetected.join(', ')}
-                              </span>
-                            </div>
                             <div className="text-[11px] font-extrabold text-slate-950 flex flex-wrap gap-2">
                               {trafficReportPreview.countCurrent > 0 && (
                                 <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-950">
@@ -4581,10 +4572,6 @@ export default function App() {
                                 </span>
                               )}
                             </div>
-                          </div>
-
-                          <div className="overflow-x-auto max-h-48 rounded-lg border border-emerald-200 bg-white">
-                            
                           </div>
 
                           <div className="overflow-x-auto max-h-48 rounded-lg border border-emerald-200 bg-white">
