@@ -173,8 +173,11 @@ function createSignedBarLabelRenderer(suffix = '%', decimals = 1, isMobile = fal
     const isNeg = n < -0.0001;
     const textX = isNeg ? leftEdge - 5 : rightEdge + 5;
     const textAnchor = isNeg ? 'end' : 'start';
-    const sign = n > 0.0001 ? '+' : '';
-    const formatted = `${sign}${n.toFixed(decimals)}${suffix}`;
+    const sign = n < -0.0001 ? '-' : n > 0.0001 ? '+' : '';
+  const formatted = `${sign}${Math.abs(n).toLocaleString('es-CO', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}${suffix}`;
     return (
       <text
         x={textX}
