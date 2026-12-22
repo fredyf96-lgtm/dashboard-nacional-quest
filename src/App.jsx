@@ -1820,15 +1820,16 @@ export default function App() {
           ticketsLY: 0,
           trafficLY: 0,
         };
-        ppto += r.ppto;
-        sales += r.sales;
-        units += r.units;
-        tickets += r.tickets;
-        traffic += r.traffic;
-        salesLY += r.salesLY;
-        unitsLY += r.unitsLY;
-        ticketsLY += r.ticketsLY;
-        trafficLY += r.trafficLY;
+        
+       ppto += Number(r.ppto) || 0;
+        sales += Number(r.sales) || 0;
+        units += Number(r.units) || 0;
+        tickets += Number(r.tickets) || 0;
+        traffic += Number(r.traffic) || 0;
+        salesLY += Number(r.salesLY) || 0;
+        unitsLY += Number(r.unitsLY) || 0;
+        ticketsLY += Number(r.ticketsLY) || 0;
+        trafficLY += Number(r.trafficLY) || 0;
 
         // La conversión se calcula únicamente sobre tiendas/días que reportan Entradas > 0
         if (r.traffic > 0) {
@@ -2020,9 +2021,9 @@ export default function App() {
       const rows = records.stores[st.id] || [];
       for (let idx = effectiveStartDay - 1; idx < effectiveCutoffDay; idx++) {
         const r = rows[idx];
-        if (r && dailyAll[idx]?.matchesFilter && r.trafficLY > 0) {
-          lySensorTicketsCutoff += r.ticketsLY;
-          lySensorTrafficCutoff += r.trafficLY;
+      if (r && dailyAll[idx]?.matchesFilter && (Number(r.trafficLY) || 0) > 0) {
+          lySensorTicketsCutoff += Number(r.ticketsLY) || 0;
+          lySensorTrafficCutoff += Number(r.trafficLY) || 0;
         }
       }
     });
