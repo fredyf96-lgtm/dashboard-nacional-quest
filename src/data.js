@@ -1121,7 +1121,7 @@ export function parseTrafficReportFromExcel(
 }
 
 // ============================================================================
-// PARSER 3: INFORME DE VENTAS DIARIO (FORMATO EXCEL ESTÁNDAR QUEST)
+// PARSER 3: INFORME DE VENTAS DIARIO (24 COLS POWER BI / QUEST + FORMATOS CLÁSICOS)
 // ============================================================================
 
 export function parseDailySalesReportFromExcel(
@@ -1131,7 +1131,7 @@ export function parseDailySalesReportFromExcel(
 ) {
   const lines = String(rawText || '')
     .split(/\r?\n/)
-    .map((l) => l.trimEnd())
+    .map((l) => l.replace(/\r$/, ''))
     .filter((l) => l.trim().length > 0);
 
   if (lines.length === 0) {
@@ -1140,17 +1140,99 @@ export function parseDailySalesReportFromExcel(
 
   const matchStore = buildStoreMatcher(catalogStores, storeNames);
 
-  // Detectar si viene encabezado para ubicar columnas o usar orden clásico
-  let startRow = 0;
-  const firstNorm = normalizeTextSimple(lines[0]);
-  if (
-    firstNorm.includes('ppto') ||
-    firstNorm.includes('venta') ||
-    firstNorm.includes('tienda') ||
-    firstNorm.includes('desc')
-  ) {
-    startRow = 1;
+  // 1. Detectar fila de encabezados y mapear columnas dinámicamente por nombre
+  let headerIdx = -1;
+  const cols = {
+    ppto: -1,
+    sales: -1,
+    salesLY: -1,
+    units: -1,
+    unitsLY: -1,
+    tickets: -1,
+    ticketsLY: -1,
+  };
+
+  for (let i = 0; i < Math.min(3, lines.length); i++) {
+    const rawCells = lines[i].split('\t').map((c) => normalizeTextSimple(c));
+    const joined = rawCells.join(' ');
+    if (
+      joined.includes('agrupar por') ||
+      joined.includes('venta (ano actual)') ||
+      joined.includes('unidades ano actual') ||
+      (joined.includes('ppto') && joined.includes('venta'))
+    ) {
+      headerIdx = i;
+      rawCells.forEach((h, idx) => {
+        if (!h) return;
+        const isPctOrRent =
+          h.includes('%') ||
+          h.includes('cump') ||
+          h.includes('crec') ||
+          h.includes('rent');
+        if (isPctOrRent) return;
+
+        if (cols.ppto === -1 && h.includes('ppto') && !h.includes('unidad')) {
+          cols.ppto = idx;
+        } else if (
+          cols.sales === -1 &&
+          h.includes('venta') &&
+          h.includes('actual') &&
+          !h.includes('variacion') &&
+          !h.includes('deuda')
+        ) {
+          cols.sales = idx;
+        } else if (
+          cols.salesLY === -1 &&
+          h.includes('venta') &&
+          h.includes('anterior')
+        ) {
+          cols.salesLY = idx;
+        } else if (
+          cols.units === -1 &&
+          h.includes('unidad') &&
+          h.includes('actual') &&
+          !h.includes('ppto') &&
+          !h.includes('deuda')
+        ) {
+          cols.units = idx;
+        } else if (
+          cols.unitsLY === -1 &&
+          h.includes('anterior') &&
+          (h.includes('unidad') || h.includes('cantidad inventario'))
+        ) {
+          cols.unitsLY = idx;
+        } else if (
+          cols.tickets === -1 &&
+          (h.includes('factura') || h.includes('ticket')) &&
+          h.includes('actual')
+        ) {
+          cols.tickets = idx;
+        } else if (
+          cols.ticketsLY === -1 &&
+          (h.includes('factura') || h.includes('ticket')) &&
+          h.includes('anterior')
+        ) {
+          cols.ticketsLY = idx;
+        }
+      });
+
+      // Fallback para encabezados cortos (ej. "Venta", "Unidades", "Facturas")
+      rawCells.forEach((h, idx) => {
+        if (!h || h.includes('%') || h.includes('cump') || h.includes('crec')) return;
+        if (cols.sales === -1 && (h === 'venta' || h === 'ventas')) cols.sales = idx;
+        if (cols.units === -1 && (h === 'unidades' || h === 'unds' || h === 'articulos')) {
+          cols.units = idx;
+        }
+        if (cols.tickets === -1 && (h === 'facturas' || h === 'tickets')) {
+          cols.tickets = idx;
+        }
+      });
+      break;
+    }
   }
+
+  const hasDynamicCols = cols.sales >= 0 && cols.units >= 0 && cols.tickets >= 0;
+  const startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
 
   const updatesByStore = {};
   const matchedRows = [];
@@ -1161,7 +1243,7 @@ export function parseDailySalesReportFromExcel(
     const cells = lines[i].split('\t').map((c) => c.trim());
     if (cells.length < 3) continue;
 
-    // Buscar la celda con el nombre/código de la tienda (usualmente col 0, o col 1/2/3)
+    // Buscar la celda con el nombre/código de la tienda
     let storeCellIdx = -1;
     let matchedStore = null;
     for (let c = 0; c < Math.min(4, cells.length); c++) {
@@ -1189,11 +1271,11 @@ export function parseDailySalesReportFromExcel(
       continue;
     }
 
-    const nums = cells.slice(storeCellIdx + 1).map((c) => parseExcelNumber(c));
+    const readCol = (idx) =>
+      idx >= 0 && idx < cells.length
+        ? Math.max(0, Math.round(parseExcelNumber(cells[idx])))
+        : 0;
 
-    // Estructura clásica del Informe de ventas diario Quest:
-    // [0] Ppto | [1] Venta Actual | [2] % Cump | [3] Venta LY | [4] % Crec | [5] Unds Actual | [6] Unds LY | [7] % | [8] Fact Actual | [9] Fact LY
-    // Soporta también formato compacto: [0] Ppto | [1] Venta | [2] Unds | [3] Fact
     let ppto = 0;
     let sales = 0;
     let salesLY = 0;
@@ -1202,23 +1284,45 @@ export function parseDailySalesReportFromExcel(
     let tickets = 0;
     let ticketsLY = 0;
 
-    if (nums.length >= 9) {
-      ppto = Math.max(0, Math.round(nums[0] || 0));
-      sales = Math.max(0, Math.round(nums[1] || 0));
-      salesLY = Math.max(0, Math.round(nums[3] || 0));
-      units = Math.max(0, Math.round(nums[5] || 0));
-      unitsLY = Math.max(0, Math.round(nums[6] || 0));
-      tickets = Math.max(0, Math.round(nums[8] || 0));
-      ticketsLY = Math.max(0, Math.round(nums[9] || 0));
-    } else if (nums.length >= 4) {
-      ppto = Math.max(0, Math.round(nums[0] || 0));
-      sales = Math.max(0, Math.round(nums[1] || 0));
-      units = Math.max(0, Math.round(nums[2] || 0));
-      tickets = Math.max(0, Math.round(nums[3] || 0));
+    if (hasDynamicCols) {
+      ppto = readCol(cols.ppto);
+      sales = readCol(cols.sales);
+      salesLY = readCol(cols.salesLY);
+      units = readCol(cols.units);
+      unitsLY = readCol(cols.unitsLY);
+      tickets = readCol(cols.tickets);
+      ticketsLY = readCol(cols.ticketsLY);
     } else {
-      sales = Math.max(0, Math.round(nums[0] || 0));
-      units = Math.max(0, Math.round(nums[1] || 0));
-      tickets = Math.max(0, Math.round(nums[2] || 0));
+      const nums = cells.slice(storeCellIdx + 1).map((c) => parseExcelNumber(c));
+      if (nums.length >= 21) {
+        // Formato Nacional Power BI (24 columnas) pegado sin encabezado:
+        // [0] Ppto | [1] Venta | [7] Venta LY | [15] Unidades | [18] Cant. Inv LY | [20] Facturas | [21] Facturas LY
+        ppto = Math.max(0, Math.round(nums[0] || 0));
+        sales = Math.max(0, Math.round(nums[1] || 0));
+        salesLY = Math.max(0, Math.round(nums[7] || 0));
+        units = Math.max(0, Math.round(nums[15] || 0));
+        unitsLY = Math.max(0, Math.round(nums[18] || 0));
+        tickets = Math.max(0, Math.round(nums[20] || 0));
+        ticketsLY = Math.max(0, Math.round(nums[21] || 0));
+      } else if (nums.length >= 9) {
+        // Formato clásico 11 columnas
+        ppto = Math.max(0, Math.round(nums[0] || 0));
+        sales = Math.max(0, Math.round(nums[1] || 0));
+        salesLY = Math.max(0, Math.round(nums[3] || 0));
+        units = Math.max(0, Math.round(nums[5] || 0));
+        unitsLY = Math.max(0, Math.round(nums[6] || 0));
+        tickets = Math.max(0, Math.round(nums[8] || 0));
+        ticketsLY = Math.max(0, Math.round(nums[9] || 0));
+      } else if (nums.length >= 4) {
+        ppto = Math.max(0, Math.round(nums[0] || 0));
+        sales = Math.max(0, Math.round(nums[1] || 0));
+        units = Math.max(0, Math.round(nums[2] || 0));
+        tickets = Math.max(0, Math.round(nums[3] || 0));
+      } else {
+        sales = Math.max(0, Math.round(nums[0] || 0));
+        units = Math.max(0, Math.round(nums[1] || 0));
+        tickets = Math.max(0, Math.round(nums[2] || 0));
+      }
     }
 
     updatesByStore[matchedStore.id] = {
@@ -1252,7 +1356,8 @@ export function parseDailySalesReportFromExcel(
   if (matchedRows.length === 0) {
     return {
       ok: false,
-      error: 'No se reconocieron tiendas en el informe pegado. Verifica que incluya los códigos o nombres de tienda.',
+      error:
+        'No se reconocieron tiendas en el informe pegado. Verifica que incluya los códigos o nombres de tienda.',
     };
   }
 
