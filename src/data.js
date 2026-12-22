@@ -30,6 +30,23 @@ export const CANAL_LABELS = {
   FT: 'Solo FT · Franquicias QST',
 };
 
+// IDs especiales de Sucursal Principal que no deben convertirse en QST###
+const SPECIAL_STORE_IDS = new Set([
+  '603-A',
+  '603-B',
+  '604',
+  '620',
+  '888',
+  'TM-TULUA',
+]);
+
+// Limpia registros previos si alguna versión anterior guardó 604/620/888 como QST###
+const LEGACY_BAD_ID_MAP = {
+  QST604: '604',
+  QST620: '620',
+  QST888: '888',
+};
+
 // Normaliza códigos de tienda para evitar choques entre Cia 1 y Cia 2
 // Ej: "FQ93" -> "FQ093", "Fq 112" -> "FQ112", "QST 508" -> "QST508", "Q129" -> "Q129"
 export function normalizeStoreId(rawCode, ciaHint = null) {
@@ -37,6 +54,9 @@ export function normalizeStoreId(rawCode, ciaHint = null) {
     .trim()
     .toUpperCase()
     .replace(/\s+/g, '');
+
+  if (LEGACY_BAD_ID_MAP[clean]) return LEGACY_BAD_ID_MAP[clean];
+  if (SPECIAL_STORE_IDS.has(clean)) return clean;
 
   const m = clean.match(/^(QST|FQ|FT|Q|N|C)(\d{1,4})/);
   if (m) {
@@ -73,6 +93,7 @@ export function extractStoreCodeFromText(text, ciaHint = null) {
 
 export function inferCanalFromCode(storeId, ciaHint = null) {
   const id = String(storeId || '').toUpperCase();
+  if (id === '620') return 'QST';
   if (id.startsWith('QST')) return 'QST';
   if (id.startsWith('FT')) return 'FT';
   if (id.startsWith('FQ')) return 'FQ';
@@ -95,7 +116,62 @@ export function matchesCanalFilter(store, canalFilter) {
 }
 
 // ============================================================================
-// MAESTRO NACIONAL INICIAL (182 TIENDAS · 13 LÍDERES + ALMACENES CERRADOS)
+// REGISTROS ADICIONALES DE SUCURSAL PRINCIPAL (E-COMMERCE, OFICINA, LICITACIONES)
+// ============================================================================
+
+export const SUCURSAL_PRINCIPAL_STORES = [
+  {
+    id: '620',
+    canal: 'QST',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '620 - QST - E-Commerce',
+    phone: '',
+  },
+  {
+    id: '888',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '888 - Oficina Principal',
+    phone: '',
+  },
+  {
+    id: 'TM-TULUA',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: 'TIENDA MOVIL TULUA',
+    phone: '',
+  },
+  {
+    id: '604',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '604 - Licitaciones',
+    phone: '',
+  },
+  {
+    id: '603-A',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '603-Licitaciones Adriana G.',
+    phone: '',
+  },
+  {
+    id: '603-B',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: '603 - Licitaciones Adriana G.',
+    phone: '',
+  },
+];
+
+// ============================================================================
+// MAESTRO NACIONAL INICIAL (182 TIENDAS + 6 SUCURSAL PRINCIPAL = 188 REGISTROS)
 // ============================================================================
 
 const RAW_NATIONAL_MASTER = [
@@ -310,37 +386,76 @@ const RAW_NATIONAL_MASTER = [
   ['VALDERRAMA ANGULO YORYANI', '2', 'FQ038', 'FQ038 - Tumaco - Nariño'],
 ];
 
-export const STORES_CATALOG = RAW_NATIONAL_MASTER.map(([leader, cia, id, name]) => ({
-  id: normalizeStoreId(id, cia),
-  canal: inferCanalFromCode(id, cia),
-  cia: String(cia),
-  leader: leader.replace(/\s+/g, ' ').trim(),
-  name: name.trim(),
-  phone: '',
-}));
+export const STORES_CATALOG = [
+  ...RAW_NATIONAL_MASTER.map(([leader, cia, id, name]) => ({
+    id: normalizeStoreId(id, cia),
+    canal: inferCanalFromCode(id, cia),
+    cia: String(cia),
+    leader: leader.replace(/\s+/g, ' ').trim(),
+    name: name.trim(),
+    phone: '',
+  })),
+  ...SUCURSAL_PRINCIPAL_STORES,
+];
 
 export function getEffectiveStores(config) {
-  if (Array.isArray(config?.storesList) && config.storesList.length > 0) {
-    return config.storesList.map((st) => {
-      const id = normalizeStoreId(st.id, st.cia);
-      const canal = config?.storeCanals?.[id] || st.canal || inferCanalFromCode(id, st.cia);
-      const cia = String(st.cia || inferCiaFromCanal(canal));
-      const leader = String(
-        config?.storeLeaders?.[id] || st.leader || 'Sin Líder'
-      )
-        .replace(/\s+/g, ' ')
-        .trim();
-      return {
-        id,
-        canal,
-        cia,
-        leader,
-        name: config?.storeNames?.[id] || st.name || id,
-        phone: String(config?.storePhones?.[id] ?? st.phone ?? '').trim(),
-      };
-    });
-  }
-  return STORES_CATALOG;
+  const baseList =
+    Array.isArray(config?.storesList) && config.storesList.length > 0
+      ? config.storesList
+      : STORES_CATALOG;
+
+  const map = new Map();
+
+  baseList.forEach((st) => {
+    const rawId = String(st?.id || '').trim().toUpperCase().replace(/\s+/g, '');
+    const id = normalizeStoreId(rawId, st?.cia);
+    if (!id || map.has(id)) return;
+
+    const canal =
+      config?.storeCanals?.[id] ||
+      config?.storeCanals?.[rawId] ||
+      st?.canal ||
+      inferCanalFromCode(id, st?.cia);
+    const cia = String(st?.cia || inferCiaFromCanal(canal));
+    const leader = String(
+      config?.storeLeaders?.[id] ||
+        config?.storeLeaders?.[rawId] ||
+        st?.leader ||
+        'Sin Líder'
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    const name =
+      config?.storeNames?.[id] ||
+      config?.storeNames?.[rawId] ||
+      st?.name ||
+      id;
+    const phone = String(
+      config?.storePhones?.[id] ??
+        config?.storePhones?.[rawId] ??
+        st?.phone ??
+        ''
+    ).trim();
+
+    map.set(id, { id, canal, cia, leader, name, phone });
+  });
+
+  // Garantiza que las 6 cuentas de SUCURSAL PRINCIPAL aparezcan en el filtro y en el maestro efectivo
+  SUCURSAL_PRINCIPAL_STORES.forEach((sp) => {
+    if (!map.has(sp.id)) {
+      map.set(sp.id, {
+        ...sp,
+        canal: config?.storeCanals?.[sp.id] || sp.canal,
+        leader: String(config?.storeLeaders?.[sp.id] || sp.leader)
+          .replace(/\s+/g, ' ')
+          .trim(),
+        name: config?.storeNames?.[sp.id] || sp.name,
+        phone: String(config?.storePhones?.[sp.id] ?? sp.phone ?? '').trim(),
+      });
+    }
+  });
+
+  return Array.from(map.values());
 }
 
 export function getShortLeaderName(fullName) {
@@ -1144,61 +1259,6 @@ export function parseTrafficReportFromExcel(
     wrongMonthSkipped: wrongMonthCount.count,
   };
 }
-
-// ============================================================================
-// REGISTROS ADICIONALES DE SUCURSAL PRINCIPAL (E-COMMERCE, OFICINA, LICITACIONES)
-// ============================================================================
-
-export const SUCURSAL_PRINCIPAL_STORES = [
-  {
-    id: '620',
-    canal: 'QST',
-    cia: '1',
-    leader: 'SUCURSAL PRINCIPAL',
-    name: '620 - QST - E-Commerce',
-    phone: '',
-  },
-  {
-    id: '888',
-    canal: 'Q',
-    cia: '1',
-    leader: 'SUCURSAL PRINCIPAL',
-    name: '888 - Oficina Principal',
-    phone: '',
-  },
-  {
-    id: 'TM-TULUA',
-    canal: 'Q',
-    cia: '1',
-    leader: 'SUCURSAL PRINCIPAL',
-    name: 'TIENDA MOVIL TULUA',
-    phone: '',
-  },
-  {
-    id: '604',
-    canal: 'Q',
-    cia: '1',
-    leader: 'SUCURSAL PRINCIPAL',
-    name: '604 - Licitaciones',
-    phone: '',
-  },
-  {
-    id: '603-A',
-    canal: 'Q',
-    cia: '1',
-    leader: 'SUCURSAL PRINCIPAL',
-    name: '603-Licitaciones Adriana G.',
-    phone: '',
-  },
-  {
-    id: '603-B',
-    canal: 'Q',
-    cia: '1',
-    leader: 'SUCURSAL PRINCIPAL',
-    name: '603 - Licitaciones Adriana G.',
-    phone: '',
-  },
-];
 
 function matchSucursalPrincipalRow(rawCell, catalogStores) {
   const trimmed = String(rawCell || '').trim();
