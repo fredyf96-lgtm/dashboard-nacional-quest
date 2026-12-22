@@ -1632,7 +1632,7 @@ export function parseBulkMatrixFromExcel(
 }
 
 // ============================================================================
-// FORMATEADORES MONETARIOS Y KPI
+// FORMATEADORES MONETARIOS Y KPI (FORMATO COLOMBIA: MILES ".", DECIMALES ",")
 // ============================================================================
 
 export function fmtCOP(val) {
@@ -1653,29 +1653,45 @@ export function fmtCOPDecimals(val) {
 export function fmtMillions(val, decimals = 1, showPlus = false) {
   const m = (Number(val) || 0) / 1_000_000;
   const sign = m < -0.0001 ? '-' : showPlus && m > 0.0001 ? '+' : '';
-  return `${sign}$${Math.abs(m).toFixed(decimals)}M`;
+  const formatted = Math.abs(m).toLocaleString('es-CO', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return `${sign}$${formatted}M`;
 }
 
 export function fmtThousandsK(val) {
-  const k = (Number(val) || 0) / 1000;
-  return `$${Math.round(k)}k`;
+  const k = Math.round((Number(val) || 0) / 1000);
+  const sign = k < 0 ? '-' : '';
+  return `${sign}$${Math.abs(k).toLocaleString('es-CO')}k`;
 }
 
 export function fmtPct(val, decimals = 1, showPlus = false) {
   const n = Number(val) || 0;
-  const sign = showPlus && n > 0.0001 ? '+' : '';
-  return `${sign}${n.toFixed(decimals)}%`;
+  const sign = n < -0.0001 ? '-' : showPlus && n > 0.0001 ? '+' : '';
+  const formatted = Math.abs(n).toLocaleString('es-CO', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return `${sign}${formatted}%`;
 }
 
 export function fmtDec(val, decimals = 2) {
   const n = Number(val) || 0;
-  return n.toFixed(decimals);
+  return n.toLocaleString('es-CO', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
 }
 
 export function fmtInt(val, compact = false) {
   const n = Math.round(Number(val) || 0);
   if (compact && Math.abs(n) >= 100000) {
-    return `${(n / 1000).toFixed(1)}k`;
+    const k = n / 1000;
+    return `${k.toLocaleString('es-CO', {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    })}k`;
   }
   return n.toLocaleString('es-CO');
 }
