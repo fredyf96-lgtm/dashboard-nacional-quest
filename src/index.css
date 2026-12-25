@@ -6,5 +6,5 @@
 }
 
 .leaflet-tile-pane {
-  filter: saturate(0.82) brightness(1.03) contrast(0.97);
+  filter: contrast(1.02) brightness(1.01);
 }
