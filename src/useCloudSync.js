@@ -82,7 +82,6 @@ export function buildGlobalPayload(cfg) {
     leader: cfg.leader || INITIAL_CONFIG.leader,
     managerName: cfg.managerName ?? INITIAL_CONFIG.managerName,
     managerPhone: String(cfg.managerPhone || ''),
-    adminPin: String(cfg.adminPin || INITIAL_CONFIG.adminPin),
     targetConversion: Number(cfg.targetConversion) || INITIAL_CONFIG.targetConversion,
     targetAPF: Number(cfg.targetAPF) || INITIAL_CONFIG.targetAPF,
     targetPPF: Number(cfg.targetPPF) || INITIAL_CONFIG.targetPPF,

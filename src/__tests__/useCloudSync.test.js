@@ -7,6 +7,7 @@ vi.mock('../firebase', () => ({
 
 import {
   slugifyLeader,
+  buildGlobalPayload,
   groupStoresByLeaderChunk,
   findOrphanChunkSlugs,
   mergeRemotePeriodChunks,
@@ -14,6 +15,16 @@ import {
 } from '../useCloudSync';
 
 describe('Helpers de sincronización Firestore (useCloudSync)', () => {
+  it('excluye adminPin del payload global enviado a Firestore', () => {
+    const payload = buildGlobalPayload({
+      zoneCode: 'NACIONAL',
+      adminPin: '9999',
+      storesList: [{ id: 'Q001', canal: 'Q', cia: '1', leader: 'Ana', name: 'Q001', phone: '' }],
+    });
+    expect(payload).not.toHaveProperty('adminPin');
+    expect(payload.zoneCode).toBe('NACIONAL');
+  });
+
   it('genera slugs limpios y deterministas para líderes', () => {
     expect(slugifyLeader('PEREZ GOMEZ MARIA JOSE')).toBe('perez_gomez_maria_jose');
     expect(slugifyLeader('  Ángel Peña #1  ')).toBe('angel_pena_1');

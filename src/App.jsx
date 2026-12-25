@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   LayoutDashboard,
   FileSpreadsheet,
@@ -93,7 +93,10 @@ import {
   fmtDec,
   fmtInt,
 } from './data';
-import { useCloudSync, FIRESTORE_COLLECTION } from './useCloudSync';
+import { useCloudSync } from './useCloudSync';
+import { FIRESTORE_RULES_SNIPPET } from './config/firestoreRules';
+import { useAdminAuth } from './hooks/useAdminAuth';
+import AdminAuthModal from './components/modals/AdminAuthModal';
 import AiAnalystModal from './AiAnalystModal';
 import {
   useChartReplay,
@@ -102,21 +105,6 @@ import {
   computeFixedMaxDomain,
   computeRankingReplayData,
 } from './ChartReplayControl';
-
-const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /dashboards/{document=**} {
-      allow read, write: if true;
-    }
-    match /zona_fq_q_dashboard/{document=**} {
-      allow read, write: if true;
-    }
-    match /${FIRESTORE_COLLECTION}/{document=**} {
-      allow read, write: if true;
-    }
-  }
-}`;
 
 // ============================================================================
 // UTILIDADES RESPONSIVAS, ICONO WHATSAPP, COLOR ESTRICTO, GRÁFICOS Y TABLAS
@@ -483,6 +471,30 @@ export default function App() {
     return {};
   });
 
+  const [toast, setToast] = useState(null);
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3600);
+  }, []);
+
+  const {
+    isAdminUnlocked,
+    adminUser,
+    authMode,
+    authModalOpen,
+    authLoading,
+    authError,
+    setAuthError,
+    requireAdmin,
+    closeAuthModal,
+    loginWithFirebase,
+    loginWithLocalPin,
+    updateLocalTransitionPin,
+    lockAdmin: handleLockAdmin,
+  } = useAdminAuth({ showToast });
+
+  const [localPinDraft, setLocalPinDraft] = useState('');
+
   const { syncStatus, lastSyncTime, syncError, forceSyncNow } = useCloudSync({
     config,
     setConfig,
@@ -490,6 +502,7 @@ export default function App() {
     setRecords,
     eventsMap,
     setEventsMap,
+    canWrite: isAdminUnlocked,
   });
 
   const daysCount = useMemo(
@@ -540,19 +553,6 @@ export default function App() {
   );
   const [storeTabFilter, setStoreTabFilter] = useState('ALL');
   const [rankingIndicator, setRankingIndicator] = useState('sales');
-
-  // Candado PIN de Administrador (Modo Consulta por defecto; se desbloquea con PIN)
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(() => {
-    try {
-      return sessionStorage.getItem(`${STORAGE_KEY_PREFIX}_admin`) === '1';
-    } catch (e) {
-      return false;
-    }
-  });
-  const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
-  const [pendingAdminAction, setPendingAdminAction] = useState(null);
 
   // Formulario rápido en Venta por Tienda
   const [quickStore, setQuickStore] = useState(
@@ -610,7 +610,6 @@ export default function App() {
   const [clearRangeEnd, setClearRangeEnd] = useState(1);
   const [clearStep, setClearStep] = useState(1);
 
-  const [toast, setToast] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
   const [copiedRules, setCopiedRules] = useState(false);
   const fileInputRef = useRef(null);
@@ -725,56 +724,6 @@ export default function App() {
       setQuickTrafficLY(row.trafficLY > 0 ? String(row.trafficLY) : '');
     }
   }, [quickStore, quickDay, records]);
-
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3600);
-  };
-
-  // ============================================================================
-  // CANDADO CON PIN DE ADMINISTRADOR (MODO CONSULTA VS MODO EDICIÓN)
-  // ============================================================================
-
-  const requireAdmin = (onAuthorized) => {
-    if (isAdminUnlocked) {
-      onAuthorized();
-      return;
-    }
-    setPendingAdminAction(() => onAuthorized);
-    setPinInput('');
-    setPinError('');
-    setPinModalOpen(true);
-  };
-
-  const handleSubmitPin = (e) => {
-    e.preventDefault();
-    const expectedPin = String(config.adminPin || INITIAL_CONFIG.adminPin || '2026').trim();
-    if (pinInput.trim() === expectedPin) {
-      setIsAdminUnlocked(true);
-      try {
-        sessionStorage.setItem(`${STORAGE_KEY_PREFIX}_admin`, '1');
-      } catch (err) {}
-      setPinModalOpen(false);
-      setPinInput('');
-      setPinError('');
-      showToast('Modo Administrador desbloqueado. Ya puedes cargar Excel, editar y guardar.');
-      if (typeof pendingAdminAction === 'function') {
-        const fn = pendingAdminAction;
-        setPendingAdminAction(null);
-        fn();
-      }
-    } else {
-      setPinError('PIN incorrecto. Intenta nuevamente.');
-    }
-  };
-
-  const handleLockAdmin = () => {
-    setIsAdminUnlocked(false);
-    try {
-      sessionStorage.removeItem(`${STORAGE_KEY_PREFIX}_admin`);
-    } catch (err) {}
-    showToast('Tablero bloqueado en Modo Consulta (solo lectura).');
-  };
 
   const handleCopyFirestoreRules = async () => {
     try {
@@ -1150,13 +1099,18 @@ export default function App() {
       ...config,
       managerName: (config.managerName || 'Clara').trim(),
       managerPhone: String(config.managerPhone || '').trim(),
-      adminPin: String(config.adminPin || '2026').trim() || '2026',
       storesList: cleanStoresList,
       storeNames: cleanNames,
       storeCanals: cleanCanals,
       storeLeaders: cleanLeaders,
       storePhones: cleanPhones,
     };
+    delete nextConfig.adminPin;
+
+    if (localPinDraft.trim()) {
+      await updateLocalTransitionPin(localPinDraft);
+      setLocalPinDraft('');
+    }
 
     setConfig(nextConfig);
     setHasUnsavedParams(false);
@@ -1171,7 +1125,6 @@ export default function App() {
           leader: nextConfig.leader,
           managerName: nextConfig.managerName,
           managerPhone: nextConfig.managerPhone,
-          adminPin: nextConfig.adminPin,
           targetConversion: nextConfig.targetConversion,
           targetAPF: nextConfig.targetAPF,
           targetPPF: nextConfig.targetPPF,
@@ -1182,16 +1135,18 @@ export default function App() {
           storePhones: cleanPhones,
         })
       );
-    } catch (e) {}
+    } catch {
+      // Ignorar límites de cuota de localStorage
+    }
 
     const synced = await forceSyncNow();
     if (synced) {
       showToast(
-        `¡Guardado! ${cleanStoresList.length} tiendas, PIN, WhatsApp y activaciones sincronizados.`
+        `¡Guardado! ${cleanStoresList.length} tiendas, WhatsApp y activaciones sincronizados.`
       );
     } else {
       showToast(
-        `Guardado localmente. Revisa las reglas de Firestore para sincronizar en la nube.`
+        `Guardado localmente. Inicia sesión con Cuenta Firebase y verifica las reglas de Firestore.`
       );
     }
   };
@@ -3706,80 +3661,16 @@ export default function App() {
         activationFilterLabel={getActivationFilterLabel()}
       />
 
-      {/* MODAL: CANDADO PIN DE ADMINISTRADOR */}
-      {pinModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4">
-          <form
-            onSubmit={handleSubmitPin}
-            className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2.5 rounded-xl bg-slate-900 text-teal-400">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-950 uppercase">
-                    Modo Administrador
-                  </h3>
-                  <p className="text-[11px] text-slate-600">
-                    Ingresa el PIN para cargar Excel, editar o limpiar datos.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPinModalOpen(false);
-                  setPendingAdminAction(null);
-                }}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div>
-              <input
-                type="password"
-                inputMode="numeric"
-                autoFocus
-                value={pinInput}
-                onChange={(e) => {
-                  setPinInput(e.target.value);
-                  setPinError('');
-                }}
-                placeholder="Digita el PIN..."
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-center text-base font-black tracking-[0.35em] text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-              />
-              {pinError && (
-                <p className="text-xs font-bold text-[#E11D48] mt-1.5 text-center">
-                  {pinError}
-                </p>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPinModalOpen(false);
-                  setPendingAdminAction(null);
-                }}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer"
-              >
-                Solo consulta
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-[#0D9488] hover:bg-teal-700 text-white cursor-pointer"
-              >
-                Desbloquear
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* MODAL: AUTENTICACIÓN DE ADMINISTRADOR (FIREBASE AUTH + PIN LOCAL DE TRANSICIÓN) */}
+      <AdminAuthModal
+        isOpen={authModalOpen}
+        authLoading={authLoading}
+        authError={authError}
+        onClearError={() => setAuthError('')}
+        onClose={closeAuthModal}
+        onLoginFirebase={loginWithFirebase}
+        onLoginLocalPin={loginWithLocalPin}
+      />
 
       {/* MODAL DE CONFIRMACIÓN GENERAL (QUITAR TIENDAS EN PARÁMETROS) */}
       {confirmModal && (
@@ -4967,8 +4858,10 @@ export default function App() {
                 }}
                 title={
                   isAdminUnlocked
-                    ? 'Modo Administrador activo (clic para volver a Modo Consulta)'
-                    : 'Modo Consulta (clic para desbloquear edición con PIN)'
+                    ? authMode === 'firebase'
+                      ? `Admin Firebase (${adminUser?.email}) · Clic para volver a Modo Consulta`
+                      : 'Modo Edición (PIN local de transición) · Clic para volver a Modo Consulta'
+                    : 'Modo Consulta (clic para iniciar sesión como Administrador)'
                 }
                 className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
                   isAdminUnlocked
@@ -8679,18 +8572,20 @@ export default function App() {
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-950 mb-1">
-                        PIN Admin (defecto: 2026)
+                        {authMode === 'firebase'
+                          ? `Admin Firebase (${adminUser?.email || 'activo'})`
+                          : 'Cambiar PIN local (solo este equipo)'}
                       </label>
                       <input
-                        type="text"
+                        type="password"
                         readOnly={!isAdminUnlocked}
-                        value={isAdminUnlocked ? config.adminPin || '2026' : '••••'}
+                        value={isAdminUnlocked ? localPinDraft : '••••'}
                         onChange={(e) => {
                           if (!isAdminUnlocked) return;
-                          setConfig({ ...config, adminPin: e.target.value });
+                          setLocalPinDraft(e.target.value);
                           setHasUnsavedParams(true);
                         }}
-                        placeholder="2026"
+                        placeholder="Nuevo PIN local (opcional)"
                         className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-lg text-xs font-black tracking-widest text-slate-950"
                       />
                     </div>
@@ -9187,7 +9082,7 @@ export default function App() {
         !whatsappModalOpen &&
         !bulkModalOpen &&
         !clearModalOpen &&
-        !pinModalOpen && (
+        !authModalOpen && (
           <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-3">
             <button
               type="button"
