@@ -167,9 +167,10 @@ export function useCloudSync({
   const [lastSyncTime, setLastSyncTime] = useState(null);
   const [syncError, setSyncError] = useState(null);
 
-  const clientIdRef = useRef(
-    `cli_${Math.random().toString(36).slice(2, 10)}_${Date.now()}`
+  const [clientId] = useState(
+    () => `cli_${Math.random().toString(36).slice(2, 10)}_${Date.now()}`
   );
+  const clientIdRef = useRef(clientId);
   const isHydratingGlobalRef = useRef(true);
   const isHydratingPeriodRef = useRef(true);
   const lastSavedGlobalHashRef = useRef('');
