@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   LayoutDashboard,
   FileSpreadsheet,
@@ -59,7 +59,7 @@ import { useCloudSync } from './useCloudSync';
 import { FIRESTORE_RULES_SNIPPET } from './config/firestoreRules';
 import { useAdminAuth } from './hooks/useAdminAuth';
 import AdminAuthModal from './components/modals/AdminAuthModal';
-const AiAnalystModal = lazy(() => import('./analyst/AiAnalystModal'));
+import AiAnalystModal from './analyst/AiAnalystModal';
 import WhatsAppLogoSvg from './components/common/WhatsAppLogoSvg';
 import { useIsMobile } from './hooks/useIsMobile';
 import { useSortableRows } from './hooks/useSortableRows';
@@ -2196,9 +2196,7 @@ export default function App() {
       )}
 
       {/* MODAL: PREGÚNTALE A LA IA (COACH COMERCIAL SERVICE 360° + HISTORIA DEL MES) */}
-      {aiModalOpen && (
-        <Suspense fallback={null}>
-          <AiAnalystModal
+      <AiAnalystModal
         isOpen={aiModalOpen}
         onClose={() => setAiModalOpen(false)}
         analytics={analytics}
@@ -2212,9 +2210,7 @@ export default function App() {
         effectiveCutoffDay={effectiveCutoffDay}
         daysCount={daysCount}
         activationFilterLabel={getActivationFilterLabel()}
-          />
-        </Suspense>
-      )}
+      />
 
       {/* MODAL: AUTENTICACIÓN DE ADMINISTRADOR (FIREBASE AUTH + PIN LOCAL DE TRANSICIÓN) */}
       <AdminAuthModal
