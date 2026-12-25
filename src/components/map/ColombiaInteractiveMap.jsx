@@ -62,6 +62,23 @@ function boxesOverlap(a, b, pad = 6) {
  * 1) Vista Colombia / Región: un punto por ciudad con anti-colisión real en píxeles de pantalla.
  * 2) Vista Ciudad seleccionada: zoom a nivel de calles/barrios mostrando cada tienda en su ubicación real.
  */
+const TILE_LAYERS = {
+  clean: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+    options: {
+      maxZoom: 16,
+      attribution: 'Tiles &copy; Esri &mdash; Light Gray Canvas',
+    },
+  },
+  streets: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    options: {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors',
+    },
+  },
+};
+
 export default function ColombiaInteractiveMap({
   mode = 'cities', // 'cities' | 'stores'
   cities = [],
@@ -83,7 +100,9 @@ export default function ColombiaInteractiveMap({
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
+  const tileLayerRef = useRef(null);
   const markersLayerRef = useRef(null);
+  const [mapStyle, setMapStyle] = useState('clean'); // 'clean' | 'streets'
   const [zoomTick, setZoomTick] = useState(0);
 
   // 1. Inicializar instancia de Leaflet una sola vez
@@ -94,16 +113,17 @@ export default function ColombiaInteractiveMap({
       center: COLOMBIA_CENTER,
       zoom: COLOMBIA_ZOOM,
       minZoom: 5,
-      maxZoom: 18,
+      maxZoom: 16,
       zoomControl: false,
       attributionControl: true,
       preferCanvas: true,
     });
 
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(map);
+    const initialLayer = L.tileLayer(
+      TILE_LAYERS.clean.url,
+      TILE_LAYERS.clean.options
+    ).addTo(map);
+    tileLayerRef.current = initialLayer;
 
     const layerGroup = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -124,9 +144,22 @@ export default function ColombiaInteractiveMap({
       map.off('moveend', triggerRecalc);
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       markersLayerRef.current = null;
     };
   }, []);
+
+  // 1b. Cambiar mapa base entre Limpio (ejecutivo) y Calles (OpenStreetMap)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const cfg = TILE_LAYERS[mapStyle] || TILE_LAYERS.clean;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    tileLayerRef.current = L.tileLayer(cfg.url, cfg.options).addTo(map);
+    map.setMaxZoom(cfg.options.maxZoom || 16);
+  }, [mapStyle]);
 
   // 2. Recalcular dimensiones cuando entra/sale de pantalla completa
   useEffect(() => {
@@ -367,32 +400,61 @@ export default function ColombiaInteractiveMap({
         ref={containerRef}
         className="w-full h-full min-h-[68vh] sm:min-h-[76vh] z-0"
       />
-      {/* Botones de zoom limpios sin depender del estilo nativo de Leaflet */}
-      <div className="absolute top-3 left-3 z-[400] inline-flex items-center bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-md p-1 gap-1">
-        <button
-          type="button"
-          onClick={handleZoomIn}
-          title="Acercar"
-          className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-900 font-black text-base flex items-center justify-center cursor-pointer"
-        >
-          +
-        </button>
-        <button
-          type="button"
-          onClick={handleZoomOut}
-          title="Alejar"
-          className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-900 font-black text-base flex items-center justify-center cursor-pointer"
-        >
-          −
-        </button>
-        <button
-          type="button"
-          onClick={handleCenterColombia}
-          title="Centrar Colombia"
-          className="px-2.5 h-8 rounded-lg hover:bg-slate-100 text-slate-800 font-extrabold text-[11px] flex items-center justify-center cursor-pointer"
-        >
-          Colombia
-        </button>
+      {/* Botones de zoom y estilo de mapa (Limpio ejecutivo vs Calles) */}
+      <div className="absolute top-3 left-3 z-[400] flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex items-center bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-md p-1 gap-0.5">
+          <button
+            type="button"
+            onClick={handleZoomIn}
+            title="Acercar"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-900 font-black text-base flex items-center justify-center cursor-pointer"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            title="Alejar"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-900 font-black text-base flex items-center justify-center cursor-pointer"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={handleCenterColombia}
+            title="Centrar Colombia"
+            className="px-2 h-7 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-800 font-extrabold text-[10px] sm:text-[11px] flex items-center justify-center cursor-pointer"
+          >
+            Colombia
+          </button>
+        </div>
+
+        <div className="inline-flex items-center bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-md p-1 gap-0.5 text-[10px] sm:text-[11px] font-extrabold">
+          <button
+            type="button"
+            onClick={() => setMapStyle('clean')}
+            title="Mapa limpio estilo ejecutivo (sin ruido visual)"
+            className={`px-2 py-1 rounded-lg cursor-pointer ${
+              mapStyle === 'clean'
+                ? 'bg-[#0D9488] text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Limpio
+          </button>
+          <button
+            type="button"
+            onClick={() => setMapStyle('streets')}
+            title="Mapa con nombres detallados de calles y barrios"
+            className={`px-2 py-1 rounded-lg cursor-pointer ${
+              mapStyle === 'streets'
+                ? 'bg-[#0D9488] text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Calles
+          </button>
+        </div>
       </div>
     </div>
   );
