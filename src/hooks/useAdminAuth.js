@@ -1,10 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signOut,
-} from 'firebase/auth';
-import { auth } from '../firebase';
+import { useState, useCallback } from 'react';
 import { STORAGE_KEY_PREFIX, INITIAL_CONFIG } from '../data';
 
 const SESSION_KEY = `${STORAGE_KEY_PREFIX}_admin_local`;
@@ -35,31 +29,8 @@ export async function hashLocalPin(pin) {
   return fallbackHash(`quest_pin_v1:${clean}`);
 }
 
-function formatAuthError(err) {
-  const code = err?.code || '';
-  if (
-    code === 'auth/invalid-credential' ||
-    code === 'auth/wrong-password' ||
-    code === 'auth/user-not-found' ||
-    code === 'auth/invalid-email'
-  ) {
-    return 'Correo o contraseña incorrectos.';
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return 'Activa el método "Correo electrónico / contraseña" en Firebase Console > Authentication.';
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Demasiados intentos fallidos. Espera unos minutos e intenta de nuevo.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'Sin conexión para validar con Firebase Auth.';
-  }
-  return err?.message || 'No se pudo iniciar sesión como administrador.';
-}
-
 export function useAdminAuth({ showToast }) {
-  const [firebaseUser, setFirebaseUser] = useState(null);
-  const [localPinUnlocked, setLocalPinUnlocked] = useState(() => {
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(() => {
     try {
       return sessionStorage.getItem(SESSION_KEY) === '1';
     } catch {
@@ -70,20 +41,6 @@ export function useAdminAuth({ showToast }) {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [_pendingAction, setPendingAction] = useState(null);
-
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      if (user && !user.isAnonymous) {
-        setFirebaseUser({ uid: user.uid, email: user.email || 'Admin' });
-      } else {
-        setFirebaseUser(null);
-      }
-    });
-    return () => unsub();
-  }, []);
-
-  const isAdminUnlocked = Boolean(firebaseUser) || localPinUnlocked;
-  const authMode = firebaseUser ? 'firebase' : localPinUnlocked ? 'local_pin' : 'readonly';
 
   const runPendingAction = useCallback(() => {
     setPendingAction((currentFn) => {
@@ -118,36 +75,11 @@ export function useAdminAuth({ showToast }) {
     setAuthError('');
   }, []);
 
-  const loginWithFirebase = useCallback(
-    async (email, password) => {
-      const cleanEmail = String(email || '').trim();
-      if (!cleanEmail || !password) {
-        setAuthError('Ingresa tu correo y contraseña de administrador.');
-        return false;
-      }
-      setAuthLoading(true);
-      setAuthError('');
-      try {
-        await signInWithEmailAndPassword(auth, cleanEmail, password);
-        setAuthModalOpen(false);
-        showToast?.('Sesión de Administrador Firebase iniciada. Ya puedes editar y guardar.');
-        runPendingAction();
-        return true;
-      } catch (err) {
-        setAuthError(formatAuthError(err));
-        return false;
-      } finally {
-        setAuthLoading(false);
-      }
-    },
-    [runPendingAction, showToast]
-  );
-
   const loginWithLocalPin = useCallback(
     async (pinInput) => {
       const candidate = String(pinInput || '').trim();
       if (!candidate) {
-        setAuthError('Digita el PIN local.');
+        setAuthError('Digita el PIN de administrador.');
         return false;
       }
       setAuthLoading(true);
@@ -167,20 +99,18 @@ export function useAdminAuth({ showToast }) {
         const inputHash = await hashLocalPin(candidate);
 
         if (inputHash === expectedHash) {
-          setLocalPinUnlocked(true);
+          setIsAdminUnlocked(true);
           try {
             sessionStorage.setItem(SESSION_KEY, '1');
           } catch {
             // Ignorar si sessionStorage está restringido
           }
           setAuthModalOpen(false);
-          showToast?.(
-            'Modo Edición (PIN local de transición) desbloqueado. Recomendado usar cuenta Firebase.'
-          );
+          showToast?.('Modo Administrador desbloqueado. Ya puedes cargar Excel, editar y guardar.');
           runPendingAction();
           return true;
         }
-        setAuthError('PIN local incorrecto. Intenta nuevamente.');
+        setAuthError('PIN incorrecto. Intenta nuevamente.');
         return false;
       } finally {
         setAuthLoading(false);
@@ -193,7 +123,7 @@ export function useAdminAuth({ showToast }) {
     async (newPin) => {
       const clean = String(newPin || '').trim();
       if (clean.length < 4) {
-        showToast?.('El PIN local debe tener al menos 4 caracteres.');
+        showToast?.('El PIN debe tener al menos 4 caracteres.');
         return false;
       }
       const hashed = await hashLocalPin(clean);
@@ -202,33 +132,24 @@ export function useAdminAuth({ showToast }) {
       } catch {
         return false;
       }
-      showToast?.('PIN local actualizado (guardado con hash solo en este dispositivo).');
+      showToast?.('PIN actualizado (guardado con cifrado local en este dispositivo).');
       return true;
     },
     [showToast]
   );
 
-  const lockAdmin = useCallback(async () => {
-    setLocalPinUnlocked(false);
+  const lockAdmin = useCallback(() => {
+    setIsAdminUnlocked(false);
     try {
       sessionStorage.removeItem(SESSION_KEY);
     } catch {
       // Ignorar si sessionStorage está restringido
-    }
-    if (auth.currentUser) {
-      try {
-        await signOut(auth);
-      } catch {
-        // Ignorar errores menores al cerrar sesión
-      }
     }
     showToast?.('Tablero bloqueado en Modo Consulta (solo lectura).');
   }, [showToast]);
 
   return {
     isAdminUnlocked,
-    adminUser: firebaseUser,
-    authMode,
     authModalOpen,
     authLoading,
     authError,
@@ -236,7 +157,6 @@ export function useAdminAuth({ showToast }) {
     requireAdmin,
     openAuthModal,
     closeAuthModal,
-    loginWithFirebase,
     loginWithLocalPin,
     updateLocalTransitionPin,
     lockAdmin,

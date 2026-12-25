@@ -169,9 +169,10 @@ export function computeRankingReplayData({
         return agg.ppto > 0 ? Number(((agg.sales / agg.ppto) * 100).toFixed(1)) : 0;
       }
       if (rankingIndicator === 'varSalesYoY') {
+        const compSales = agg.comparableSales !== undefined ? agg.comparableSales : agg.sales;
         return agg.salesLY > 0
-          ? Number((((agg.sales - agg.salesLY) / agg.salesLY) * 100).toFixed(1))
-          : 0;
+          ? Number((((compSales - agg.salesLY) / agg.salesLY) * 100).toFixed(1))
+          : null;
       }
       if (rankingIndicator === 'conversion') {
         return agg.sensorTraffic > 0
@@ -207,6 +208,7 @@ export function computeRankingReplayData({
             name: getShortLeaderName(leaderName),
             ppto: 0,
             sales: 0,
+            comparableSales: 0,
             units: 0,
             tickets: 0,
             salesLY: 0,
@@ -216,19 +218,28 @@ export function computeRankingReplayData({
         }
         const b = leaderBuckets[leaderName];
         const rows = recordsStores?.[st.id] || [];
+        let stSales = 0;
+        let stSalesLY = 0;
         for (let idx = startIdx; idx <= endIdx; idx++) {
           if (dailyAll?.[idx] && !dailyAll[idx].matchesFilter) continue;
           const r = rows[idx];
           if (!r) continue;
+          const rSales = Number(r.sales) || 0;
+          const rSalesLY = Number(r.salesLY) || 0;
           b.ppto += Number(r.ppto) || 0;
-          b.sales += Number(r.sales) || 0;
+          b.sales += rSales;
           b.units += Number(r.units) || 0;
           b.tickets += Number(r.tickets) || 0;
-          b.salesLY += Number(r.salesLY) || 0;
+          b.salesLY += rSalesLY;
+          stSales += rSales;
+          stSalesLY += rSalesLY;
           if ((Number(r.traffic) || 0) > 0) {
             b.sensorTickets += Number(r.tickets) || 0;
             b.sensorTraffic += Number(r.traffic) || 0;
           }
+        }
+        if (stSalesLY > 0) {
+          b.comparableSales += stSales;
         }
       });
 
@@ -238,6 +249,7 @@ export function computeRankingReplayData({
           name: b.name,
           valor: calcValue(b),
         }))
+        .filter((item) => item.valor !== null)
         .sort((a, b) => b.valor - a.valor);
     }
 
@@ -274,6 +286,7 @@ export function computeRankingReplayData({
           valor: calcValue(agg),
         };
       })
+      .filter((item) => item.valor !== null)
       .sort((a, b) => b.valor - a.valor);
   };
 

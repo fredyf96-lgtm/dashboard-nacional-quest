@@ -70,8 +70,6 @@ export default function ParametrosTab() {
     weekEndDay,
     setWeekEndDay,
     isAdminUnlocked,
-    adminUser,
-    authMode,
     requireAdmin,
   } = useDashboard();
 
@@ -188,9 +186,7 @@ export default function ParametrosTab() {
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-950 mb-1">
-                        {authMode === 'firebase'
-                          ? `Admin Firebase (${adminUser?.email || 'activo'})`
-                          : 'Cambiar PIN local (solo este equipo)'}
+                        Cambiar PIN Admin (guardado local)
                       </label>
                       <input
                         type="password"
