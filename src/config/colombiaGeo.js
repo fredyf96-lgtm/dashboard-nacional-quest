@@ -1,7 +1,12 @@
 // ============================================================================
 // GEOGRAFÍA COMERCIAL DE COLOMBIA (REGIONES, DEPARTAMENTOS Y CIUDADES QUEST)
-// Proyección calibrada sobre @svg-maps/colombia (viewBox 0 0 613 694)
+// Proyección calibrada sobre @svg-maps/colombia (viewBox 0 0 613 694) + GPS real
 // ============================================================================
+
+import {
+  resolveStoreCoordinates,
+  spreadCoincidentStoreCoords,
+} from './storeLocations';
 
 export function projectColombiaLatLon(lat, lon) {
   const x = Math.max(18, Math.min(596, Number((42.3896 * lon + 3452.8078).toFixed(1))));
@@ -299,6 +304,11 @@ export function resolveStoreGeography(store) {
       departmentName: DIGITAL_CITY.departmentName,
       regionId: DIGITAL_CITY.region,
       regionName: REGION_BY_ID[DIGITAL_CITY.region].name,
+      lat: 4.6097,
+      lon: -74.0817,
+      storeLat: 4.6097,
+      storeLon: -74.0817,
+      zoneLabel: 'Cobertura Nacional',
       x: DIGITAL_CITY.x,
       y: DIGITAL_CITY.y,
       isVirtual: true,
@@ -307,16 +317,25 @@ export function resolveStoreGeography(store) {
 
   for (const city of COLOMBIA_CITIES) {
     if (city.patterns.some((pat) => normName.includes(pat))) {
-      return {
+      const cityGeo = {
         cityId: city.id,
         cityName: city.name,
         departmentId: city.departmentId,
         departmentName: city.departmentName,
         regionId: city.region,
         regionName: REGION_BY_ID[city.region]?.name || city.region,
+        lat: city.lat,
+        lon: city.lon,
         x: city.x,
         y: city.y,
         isVirtual: false,
+      };
+      const storeLoc = resolveStoreCoordinates(store, cityGeo);
+      return {
+        ...cityGeo,
+        storeLat: storeLoc.lat,
+        storeLon: storeLoc.lon,
+        zoneLabel: storeLoc.zoneLabel,
       };
     }
   }
@@ -329,6 +348,11 @@ export function resolveStoreGeography(store) {
     departmentName: 'Colombia',
     regionId: 'NACIONAL_DIGITAL',
     regionName: REGION_BY_ID.NACIONAL_DIGITAL.name,
+    lat: 4.6097,
+    lon: -74.0817,
+    storeLat: 4.6097,
+    storeLon: -74.0817,
+    zoneLabel: 'Colombia',
     x: DIGITAL_CITY.x,
     y: DIGITAL_CITY.y,
     isVirtual: true,
@@ -417,7 +441,13 @@ export function aggregateRegionalAnalytics(storesList = []) {
 
   storesList.forEach((st) => {
     const geo = resolveStoreGeography(st);
-    const enrichedStore = { ...st, geo };
+    const enrichedStore = {
+      ...st,
+      geo,
+      lat: geo.storeLat,
+      lon: geo.storeLon,
+      zoneLabel: geo.zoneLabel,
+    };
 
     if (!citiesMap[geo.cityId]) {
       citiesMap[geo.cityId] = createEmptyGeoBucket({
@@ -427,6 +457,8 @@ export function aggregateRegionalAnalytics(storesList = []) {
         departmentName: geo.departmentName,
         regionId: geo.regionId,
         regionName: geo.regionName,
+        lat: geo.lat,
+        lon: geo.lon,
         x: geo.x,
         y: geo.y,
         isVirtual: geo.isVirtual,
@@ -461,7 +493,10 @@ export function aggregateRegionalAnalytics(storesList = []) {
   });
 
   const cities = Object.values(citiesMap)
-    .map((b) => finalizeBucketMetrics(b, totalScopeSales))
+    .map((b) => {
+      const spreadStores = spreadCoincidentStoreCoords(b.stores);
+      return finalizeBucketMetrics({ ...b, stores: spreadStores }, totalScopeSales);
+    })
     .sort((a, b) => b.sales - a.sales || b.ppto - a.ppto);
 
   const departments = Object.fromEntries(

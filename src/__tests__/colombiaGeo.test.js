@@ -51,4 +51,23 @@ describe('Mapeo geográfico de Colombia (colombiaGeo)', () => {
     expect(bogota.varSalesYoY).toBeCloseTo(-10, 1);
     expect(res.regions.length).toBe(2);
   });
+
+  it('asigna ubicaciones reales por centro comercial y separa tiendas en el mismo mall', () => {
+    const caliStores = [
+      { id: 'Q021', name: 'Q021 - Cali - Cc Chipichape', sales: 10000000, salesLY: 9000000, ppto: 10000000 },
+      { id: 'Q018', name: 'Q018 - Cali - Cc Jardin Plaza', sales: 12000000, salesLY: 11000000, ppto: 11000000 },
+      { id: 'QST504', name: 'QST504 - Cali - Cc Jardin Plaza', sales: 8000000, salesLY: 7000000, ppto: 8000000 },
+    ];
+
+    const res = aggregateRegionalAnalytics(caliStores);
+    const cali = res.cities.find((c) => c.id === 'cali');
+    const chipi = cali.stores.find((s) => s.id === 'Q021');
+    const jp1 = cali.stores.find((s) => s.id === 'Q018');
+    const jp2 = cali.stores.find((s) => s.id === 'QST504');
+
+    // Chipichape (norte) debe estar al norte de Jardín Plaza (sur)
+    expect(chipi.lat).toBeGreaterThan(jp1.lat + 0.05);
+    // Dos tiendas en el mismo CC Jardín Plaza deben quedar separadas para no taparse
+    expect(jp1.lat !== jp2.lat || jp1.lon !== jp2.lon).toBe(true);
+  });
 });
