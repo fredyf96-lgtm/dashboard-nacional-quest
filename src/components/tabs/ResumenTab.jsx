@@ -1,0 +1,465 @@
+import React from 'react';
+import {
+  CLOSED_STORES_LEADER,
+  fmtCOP,
+  fmtPct,
+  fmtDec,
+  fmtInt,
+} from '../../data';
+import {
+  getSignedTextColor,
+} from '../../utils/chartHelpers';
+import SortTh from '../../components/common/SortTh';
+import ScopeFilterBar from '../../components/layout/ScopeFilterBar';
+import ActivationComparisonCard from '../common/ActivationComparisonCard';
+import { useDashboard } from '../../context/DashboardContext';
+
+export default function ResumenTab() {
+  const {
+    daysCount,
+    activeMonthName,
+    effectiveCutoffDay,
+    handleCutoffDayChange,
+    getActivationFilterLabel,
+    analytics,
+    isGroupedByLeader,
+    dateRangeLabel,
+    activeStoreTitleSuffix,
+    activeScopeLabel,
+    weeklySort,
+    eventSort,
+    quincenaSort,
+    dayTypeSort,
+    leadersSummarySort,
+    config,
+    setLeaderFilter,
+  } = useDashboard();
+
+  return (
+    <>
+          <div className="space-y-4 sm:space-y-6">
+            <div className="rounded-xl overflow-hidden border border-slate-200 bg-white shadow-xs">
+              <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base sm:text-lg font-extrabold uppercase">
+                    RESUMEN {isGroupedByLeader ? 'NACIONAL' : 'ZONA'} · {activeMonthName}{' '}
+                    {config.year}
+                    {activeStoreTitleSuffix}
+                  </h2>
+                  <p className="text-[11px] sm:text-xs text-slate-200">
+                    Rango: {dateRangeLabel} · Vista: {activeScopeLabel} ·{' '}
+                    {getActivationFilterLabel()}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-200">Hasta:</span>
+                  <select
+                    value={effectiveCutoffDay}
+                    onChange={(e) => handleCutoffDayChange(e.target.value)}
+                    className="bg-white text-slate-950 font-bold text-xs px-2.5 py-1 rounded cursor-pointer"
+                  >
+                    {Array.from({ length: daysCount }, (_, i) => (
+                      <option key={i + 1} value={i + 1}>
+                        Día {i + 1}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <ScopeFilterBar />
+            </div>
+
+            <ActivationComparisonCard />
+
+            {/* RESUMEN CONSOLIDADO POR LÍDER (EN VISTA NACIONAL) */}
+            {isGroupedByLeader && (
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex flex-wrap items-center justify-between gap-1">
+                  <span>
+                    RESUMEN POR LÍDER / ZONA ({analytics.leadersSummary.length} LÍDERES ·{' '}
+                    {dateRangeLabel})
+                  </span>
+                  <span className="text-[11px] font-normal text-sky-300">
+                    Clic en un líder para filtrar sus tiendas
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-200">
+                        <SortTh label="Líder / Zona" sortKey="leader" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} align="left" />
+                        <SortTh label="PDV" sortKey="storesCount" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} align="center" />
+                        <SortTh label="Ppto Rango" sortKey="ppto" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="Venta Rango" sortKey="sales" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="% Cumpl." sortKey="compliance" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="Deuda / Colchón" sortKey="debt" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="Crec. LY" sortKey="varSalesYoY" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="Conv." sortKey="conversion" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="APF" sortKey="apf" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <SortTh label="PPF" sortKey="ppf" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {leadersSummarySort.sortedRows.map((ld) => (
+                        <tr
+                          key={ld.leader}
+                          onClick={() => setLeaderFilter(ld.leader)}
+                          title={`Filtrar tiendas de ${ld.leader}`}
+                          className="hover:bg-teal-50/60 cursor-pointer transition-colors"
+                        >
+                          <td className="py-2.5 px-3 font-extrabold text-slate-950 whitespace-nowrap">
+                            {ld.leader === CLOSED_STORES_LEADER ? `🔒 ${ld.leader}` : ld.leader}
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-bold text-slate-700">
+                            {ld.storesCount}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">
+                            {fmtCOP(ld.ppto)}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right font-extrabold text-slate-950 whitespace-nowrap">
+                            {fmtCOP(ld.sales)}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
+                            {fmtPct(ld.compliance, 1)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2.5 text-right font-extrabold whitespace-nowrap ${getSignedTextColor(
+                              ld.debt
+                            )}`}
+                          >
+                            {fmtCOP(ld.debt)}
+                          </td>
+                          <td
+                            className={`py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${
+                              ld.salesLY > 0
+                                ? getSignedTextColor(ld.varSalesYoY)
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {ld.salesLY > 0 ? fmtPct(ld.varSalesYoY, 1, true) : '-'}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-slate-950">
+                            {ld.conversion !== null ? fmtPct(ld.conversion, 1) : 'N/A'}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-slate-950">
+                            {fmtDec(ld.apf, 2)}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">
+                            {fmtCOP(ld.ppf)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
+                  CORTE Y ACUMULADO ({dateRangeLabel} · {activeScopeLabel})
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <tbody className="divide-y divide-slate-200">
+                      {[
+                        { label: 'Ppto total del mes ($)', val: fmtCOP(analytics.monthPpto), cls: 'text-slate-950' },
+                        { label: `Ppto rango (${dateRangeLabel}) ($)`, val: fmtCOP(analytics.cumPptoCutoff), cls: 'text-slate-950' },
+                        { label: `Venta rango (${dateRangeLabel}) ($)`, val: fmtCOP(analytics.cumSalesCutoff), cls: 'text-slate-950' },
+                        { label: '% Cumplimiento en rango', val: fmtPct(analytics.cumCompliance, 1), cls: 'text-slate-950' },
+                        {
+                          label: 'Deuda (−) / Colchón (+) en rango ($)',
+                          val: fmtCOP(analytics.cumDebt),
+                          cls: getSignedTextColor(analytics.cumDebt),
+                        },
+                        { label: 'Ppto del día final ($)', val: fmtCOP(analytics.cutoffRow?.ppto || 0), cls: 'text-slate-950' },
+                        { label: 'Venta del día final ($)', val: fmtCOP(analytics.cutoffRow?.sales || 0), cls: 'text-slate-950' },
+                        { label: 'Unidades en rango', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
+                        { label: 'Facturas en rango', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
+                        {
+                          label: 'Tráfico en rango (Entradas)',
+                          val:
+                            analytics.cumTrafficCutoff > 0
+                              ? fmtInt(analytics.cumTrafficCutoff)
+                              : '0 (Sin tráfico cargado)',
+                          cls: 'text-slate-950',
+                        },
+                        {
+                          label: 'Conversión (%)',
+                          val:
+                            analytics.cumTrafficCutoff > 0
+                              ? fmtPct(analytics.cumConversion, 2)
+                              : 'N/A',
+                          cls: 'text-slate-950',
+                        },
+                        { label: 'APF (Artículos por factura)', val: fmtDec(analytics.cumAPF, 2), cls: 'text-slate-950' },
+                        { label: 'PPF (Promedio por factura)', val: fmtCOP(analytics.cumPPF), cls: 'text-slate-950' },
+                        { label: 'PPA (Precio por artículo)', val: fmtCOP(analytics.cumPPA), cls: 'text-slate-950' },
+                        {
+                          label: 'Venta perdida (−) / A favor (+) (Neto Palancas)',
+                          val: fmtCOP(analytics.impactAllThree),
+                          cls: getSignedTextColor(analytics.impactAllThree),
+                        },
+                      ].map((row, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 sm:px-4 font-semibold text-slate-950">{row.label}</td>
+                          <td className={`py-2 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${row.cls}`}>
+                            {row.val}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
+                  ESTE AÑO VS AÑO PASADO ({dateRangeLabel})
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-xs font-bold text-slate-950 border-b border-slate-200">
+                        <th className="py-2 px-3 sm:px-4 text-left">Indicador</th>
+                        <th className="py-2 px-2.5 text-right">Este Año</th>
+                        <th className="py-2 px-2.5 text-right">Año Pasado</th>
+                        <th className="py-2 px-3 sm:px-4 text-right">Var.</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Venta ($)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(analytics.cumSalesCutoff)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">{fmtCOP(analytics.lySalesCutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${getSignedTextColor(analytics.varSalesYoY)}`}>{fmtPct(analytics.varSalesYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Unidades (#)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">{fmtInt(analytics.cumUnitsCutoff)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">{fmtInt(analytics.lyUnitsCutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varUnitsYoY)}`}>{fmtPct(analytics.varUnitsYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Facturas (#)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">{fmtInt(analytics.cumTicketsCutoff)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">{fmtInt(analytics.lyTicketsCutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varTicketsYoY)}`}>{fmtPct(analytics.varTicketsYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Tráfico (#)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
+                          {analytics.cumTrafficCutoff > 0 ? fmtInt(analytics.cumTrafficCutoff) : '0'}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">
+                          {analytics.lyTrafficCutoff > 0 ? fmtInt(analytics.lyTrafficCutoff) : 'N/A'}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${
+                            analytics.lyTrafficCutoff > 0
+                              ? getSignedTextColor(analytics.varTrafficYoY)
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {analytics.lyTrafficCutoff > 0 ? fmtPct(analytics.varTrafficYoY, 1, true) : 'N/A'}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Conversión (%)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
+                          {analytics.cumTrafficCutoff > 0 ? fmtPct(analytics.cumConversion, 1) : 'N/A'}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">
+                          {analytics.lyConvCutoff > 0 ? fmtPct(analytics.lyConvCutoff, 1) : 'N/A'}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${
+                            analytics.lyConvCutoff > 0
+                              ? getSignedTextColor(analytics.varConvPP)
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {analytics.lyConvCutoff > 0
+                            ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(analytics.varConvPP, 1)} pp`
+                            : 'N/A'}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">APF</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">{fmtDec(analytics.cumAPF, 2)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950">{fmtDec(analytics.lyAPFCutoff, 2)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varAPFYoY)}`}>{fmtPct(analytics.varAPFYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">PPF ($)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(analytics.cumPPF)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">{fmtCOP(analytics.lyPPFCutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varPPFYoY)}`}>{fmtPct(analytics.varPPFYoY, 1, true)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">PPA ($)</td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(analytics.cumPPA)}</td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">{fmtCOP(analytics.lyPPACutoff)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold ${getSignedTextColor(analytics.varPPAYoY)}`}>{fmtPct(analytics.varPPAYoY, 1, true)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
+                  <span>RESUMEN POR SEMANA ({dateRangeLabel})</span>
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Cierre en domingo</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
+                        <SortTh label="Semana" sortKey="label" sortCfg={weeklySort.sortCfg} onSort={weeklySort.toggleSort} align="left" />
+                        <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={weeklySort.sortCfg} onSort={weeklySort.toggleSort} />
+                        <SortTh label="Venta ($)" sortKey="sales" sortCfg={weeklySort.sortCfg} onSort={weeklySort.toggleSort} />
+                        <SortTh label="% Cumpl." sortKey="compliance" sortCfg={weeklySort.sortCfg} onSort={weeklySort.toggleSort} />
+                        <SortTh label="Deuda/Colchón" sortKey="debt" sortCfg={weeklySort.sortCfg} onSort={weeklySort.toggleSort} />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {weeklySort.sortedRows.map((w) => (
+                        <tr key={w.week} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-bold text-slate-950 whitespace-nowrap">{w.label}</td>
+                          <td className="py-2 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(w.ppto)}</td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(w.sales)}</td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-950">{fmtPct(w.compliance, 1)}</td>
+                          <td className={`py-2 px-3 text-right font-bold whitespace-nowrap ${getSignedTextColor(w.debt)}`}>
+                            {fmtCOP(w.debt)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
+                  <span>RESUMEN POR ACTIVACIÓN / EVENTO ({dateRangeLabel})</span>
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
+                        <SortTh label="Activación / Evento" sortKey="event" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} align="left" />
+                        <SortTh label="Días" sortKey="daysCount" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} align="center" />
+                        <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} />
+                        <SortTh label="Venta ($)" sortKey="sales" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} />
+                        <SortTh label="% Cumpl." sortKey="compliance" sortCfg={eventSort.sortCfg} onSort={eventSort.toggleSort} />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {eventSort.sortedRows.map((ev, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-semibold text-slate-950 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5">
+                              {ev.isActivation && (
+                                <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[10px] font-extrabold">
+                                  ACT
+                                </span>
+                              )}
+                              <span>{ev.event}</span>
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 text-center text-slate-950">{ev.daysCount}</td>
+                          <td className="py-2 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(ev.ppto)}</td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(ev.sales)}</td>
+                          <td className="py-2 px-3 text-right font-bold text-slate-950 whitespace-nowrap">
+                            {fmtPct(ev.compliance, 1)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase">
+                  RESUMEN POR QUINCENA ({dateRangeLabel})
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
+                        <SortTh label="Quincena" sortKey="label" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} align="left" />
+                        <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
+                        <SortTh label="Venta ($)" sortKey="sales" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
+                        <SortTh label="% Cumpl." sortKey="compliance" sortCfg={quincenaSort.sortCfg} onSort={quincenaSort.toggleSort} />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {quincenaSort.sortedRows.map((q, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 font-bold text-slate-950 whitespace-nowrap">{q.label}</td>
+                          <td className="py-2.5 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(q.ppto)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(q.sales)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtPct(q.compliance, 1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
+                  <span>RESUMEN POR DÍA DE LA SEMANA ({dateRangeLabel})</span>
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Festivos Colombia</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-950 font-bold border-b border-slate-200">
+                        <SortTh label="Día de la semana" sortKey="dayType" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="left" />
+                        <SortTh label="Días" sortKey="count" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} align="center" />
+                        <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
+                        <SortTh label="Venta ($)" sortKey="sales" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
+                        <SortTh label="% Cumpl." sortKey="compliance" sortCfg={dayTypeSort.sortCfg} onSort={dayTypeSort.toggleSort} />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {dayTypeSort.sortedRows.map((dt, i) => (
+                        <tr
+                          key={i}
+                          className={`hover:bg-slate-50 ${
+                            dt.isHoliday ? 'bg-amber-50/60' : ''
+                          }`}
+                        >
+                          <td className="py-2.5 px-3 font-bold text-slate-950 whitespace-nowrap">
+                            {dt.isHoliday ? (
+                              <span className="inline-flex items-center gap-1.5 text-amber-950">
+                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                                <span>{dt.dayType}</span>
+                              </span>
+                            ) : (
+                              dt.dayType
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-center text-slate-950">{dt.count}</td>
+                          <td className="py-2.5 px-3 text-right text-slate-950 whitespace-nowrap">{fmtCOP(dt.ppto)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(dt.sales)}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-slate-950">{fmtPct(dt.compliance, 1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+    </>
+  );
+}

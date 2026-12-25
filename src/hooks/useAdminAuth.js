@@ -69,7 +69,7 @@ export function useAdminAuth({ showToast }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
-  const [pendingAction, setPendingAction] = useState(null);
+  const [_pendingAction, setPendingAction] = useState(null);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
