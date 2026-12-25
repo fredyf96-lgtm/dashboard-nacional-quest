@@ -19,21 +19,27 @@ export function buildExecutiveWhatsAppMessage({
     const bossName = (config.managerName || 'Clara').trim();
     const prevYear = (Number(config.year) || 2026) - 1;
 
-    const yoyZoneLine =
-      analytics.lySalesCutoff > 0
-        ? `• Var. vs ${prevYear}: *${fmtPct(
-            analytics.varSalesYoY,
-            1,
-            true
-          )}* (${fmtMillions(analytics.cumSalesCutoff, 1)} vs ${fmtMillions(
-            analytics.lySalesCutoff,
-            1
-          )}) · Unds *${fmtPct(analytics.varUnitsYoY, 1, true)}* | Fact *${fmtPct(
-            analytics.varTicketsYoY,
-            1,
-            true
-          )}* | PPF *${fmtPct(analytics.varPPFYoY, 1, true)}*`
-        : `• Var. vs ${prevYear}: *Sin base ${prevYear} cargada*`;
+    const newStoresNote =
+      analytics.newStoresCount > 0 && !analytics.isSingleNewStore
+        ? ` · Comparables (excl. ${analytics.newStoresCount} nueva${analytics.newStoresCount === 1 ? '' : 's'})`
+        : '';
+
+    const yoyZoneLine = analytics.isSingleNewStore
+      ? `• Var. vs ${prevYear}: *Tienda Nueva* (sin base ${prevYear})`
+      : analytics.lySalesCutoff > 0
+      ? `• Var. vs ${prevYear}: *${fmtPct(
+          analytics.varSalesYoY,
+          1,
+          true
+        )}* (${fmtMillions(analytics.comparableSalesCutoff, 1)} vs ${fmtMillions(
+          analytics.lySalesCutoff,
+          1
+        )}${newStoresNote}) · Unds *${fmtPct(analytics.varUnitsYoY, 1, true)}* | Fact *${fmtPct(
+          analytics.varTicketsYoY,
+          1,
+          true
+        )}* | PPF *${fmtPct(analytics.varPPFYoY, 1, true)}*`
+      : `• Var. vs ${prevYear}: *Sin base ${prevYear} cargada*`;
 
     const focusZoneTxt = analytics.topLosingLever
       ? `*${analytics.topLosingLever.name}* (*${fmtMillions(
@@ -244,6 +250,8 @@ export function buildStoreWhatsAppMessage(
             st.salesLY,
             1
           )} en ${prevYear})`
+        : st.isNewStore
+        ? `• Variación vs ${prevYear}: *Tienda Nueva* (sin base ${prevYear})`
         : `• Variación vs ${prevYear}: *Sin base ${prevYear}*`;
 
     const convLine = hasConv

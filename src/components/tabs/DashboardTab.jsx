@@ -1200,26 +1200,52 @@ export default function DashboardTab() {
 
             {/* ESTE AÑO VS AÑO PASADO */}
             <div className="space-y-2.5 sm:space-y-3">
-              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
-                ESTE AÑO VS AÑO PASADO ({dateRangeLabel} · {activeScopeLabel})
+              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  ESTE AÑO VS AÑO PASADO ({dateRangeLabel} · {activeScopeLabel})
+                </span>
+                {analytics.newStoresCount > 0 && !analytics.isSingleNewStore && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-[10px] sm:text-[11px] font-extrabold normal-case tracking-normal">
+                    Comparables · excluye {analytics.newStoresCount}{' '}
+                    {analytics.newStoresCount === 1 ? 'tienda nueva' : 'tiendas nuevas'} (
+                    {fmtMillions(analytics.newStoresSales, 1)})
+                  </span>
+                )}
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
                   <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    VENTA VS LY
+                    VENTA VS LY {analytics.newStoresCount > 0 && !analytics.isSingleNewStore ? '(COMP.)' : ''}
                   </div>
-                  <div
-                    className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
-                      analytics.varSalesYoY
-                    )}`}
-                  >
-                    {fmtPct(analytics.varSalesYoY, 1, true)}
-                  </div>
-                  <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {fmtMillions(analytics.cumSalesCutoff, 1)} vs{' '}
-                    {fmtMillions(analytics.lySalesCutoff, 1)}
-                  </div>
+                  {analytics.isSingleNewStore ? (
+                    <>
+                      <div className="mt-1.5">
+                        <span className="inline-block px-2.5 py-1 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-xs font-extrabold uppercase">
+                          Tienda Nueva
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-1 truncate">
+                        {fmtMillions(analytics.cumSalesCutoff, 1)} · Sin base LY
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div
+                        className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
+                          analytics.varSalesYoY
+                        )}`}
+                      >
+                        {analytics.lySalesCutoff > 0
+                          ? fmtPct(analytics.varSalesYoY, 1, true)
+                          : '—'}
+                      </div>
+                      <div className="text-[11px] text-slate-950 mt-1 truncate">
+                        {fmtMillions(analytics.comparableSalesCutoff, 1)} vs{' '}
+                        {fmtMillions(analytics.lySalesCutoff, 1)}
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
@@ -1231,10 +1257,14 @@ export default function DashboardTab() {
                       analytics.varTicketsYoY
                     )}`}
                   >
-                    {fmtPct(analytics.varTicketsYoY, 1, true)}
+                    {analytics.isSingleNewStore
+                      ? 'Nueva'
+                      : analytics.lyTicketsCutoff > 0
+                      ? fmtPct(analytics.varTicketsYoY, 1, true)
+                      : '—'}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {fmtInt(analytics.cumTicketsCutoff, true)} vs{' '}
+                    {fmtInt(analytics.comparableTicketsCutoff, true)} vs{' '}
                     {fmtInt(analytics.lyTicketsCutoff, true)}
                   </div>
                 </div>

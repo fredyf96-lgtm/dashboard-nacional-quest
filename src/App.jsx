@@ -21,6 +21,7 @@ import {
   Folder,
   Lock,
   Unlock,
+  MapPin,
 } from 'lucide-react';
 import {
   STORAGE_KEY_PREFIX,
@@ -79,6 +80,7 @@ import ClearDataModal from './components/modals/ClearDataModal';
 import WhatsAppCenterModal from './components/modals/WhatsAppCenterModal';
 import BulkImportModal from './components/modals/BulkImportModal';
 import DashboardTab from './components/tabs/DashboardTab';
+import RegionesTab from './components/tabs/RegionesTab';
 import ResumenTab from './components/tabs/ResumenTab';
 import CapturaTab from './components/tabs/CapturaTab';
 import TiendasTab from './components/tabs/TiendasTab';
@@ -178,15 +180,12 @@ export default function App() {
 
   const {
     isAdminUnlocked,
-    adminUser,
-    authMode,
     authModalOpen,
     authLoading,
     authError,
     setAuthError,
     requireAdmin,
     closeAuthModal,
-    loginWithFirebase,
     loginWithLocalPin,
     updateLocalTransitionPin,
     lockAdmin: handleLockAdmin,
@@ -2166,15 +2165,12 @@ export default function App() {
     copiedRules,
     setCopiedRules,
     isAdminUnlocked,
-    adminUser,
-    authMode,
     authModalOpen,
     authLoading,
     authError,
     setAuthError,
     requireAdmin,
     closeAuthModal,
-    loginWithFirebase,
     loginWithLocalPin,
     updateLocalTransitionPin,
     handleLockAdmin,
@@ -2212,14 +2208,13 @@ export default function App() {
         activationFilterLabel={getActivationFilterLabel()}
       />
 
-      {/* MODAL: AUTENTICACIÓN DE ADMINISTRADOR (FIREBASE AUTH + PIN LOCAL DE TRANSICIÓN) */}
+      {/* MODAL: PIN DE ADMINISTRADOR */}
       <AdminAuthModal
         isOpen={authModalOpen}
         authLoading={authLoading}
         authError={authError}
         onClearError={() => setAuthError('')}
         onClose={closeAuthModal}
-        onLoginFirebase={loginWithFirebase}
         onLoginLocalPin={loginWithLocalPin}
       />
 
@@ -2338,10 +2333,8 @@ export default function App() {
                 }}
                 title={
                   isAdminUnlocked
-                    ? authMode === 'firebase'
-                      ? `Admin Firebase (${adminUser?.email}) · Clic para volver a Modo Consulta`
-                      : 'Modo Edición (PIN local de transición) · Clic para volver a Modo Consulta'
-                    : 'Modo Consulta (clic para iniciar sesión como Administrador)'
+                    ? 'Modo Administrador activo · Clic para volver a Modo Consulta'
+                    : 'Modo Consulta · Clic para desbloquear edición con PIN'
                 }
                 className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
                   isAdminUnlocked
@@ -2447,6 +2440,7 @@ export default function App() {
           <nav className="flex items-center gap-1 overflow-x-auto pt-1.5 no-scrollbar">
             {[
               { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+              { id: 'regiones', label: 'Regiones · Mapa', icon: MapPin },
               { id: 'resumen', label: 'Resumen Zona', icon: FileSpreadsheet },
               { id: 'captura', label: 'Captura', icon: Table2 },
               { id: 'tiendas', label: 'Tiendas', icon: Store },
@@ -2523,12 +2517,19 @@ export default function App() {
         </div>
       )}
 
-      {/* CONTENEDOR CENTRAL */}
-      <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 mt-3 sm:mt-4">
+      {/* CONTENEDOR CENTRAL (ANCHO COMPLETO PARA EL MAPA DE REGIONES) */}
+      <div
+        className={
+          activeTab === 'regiones'
+            ? 'max-w-[1840px] mx-auto px-2 sm:px-4 mt-3 sm:mt-4'
+            : 'max-w-[1440px] mx-auto px-2.5 sm:px-6 mt-3 sm:mt-4'
+        }
+      >
         {/* ====================================================================
             PESTAÑA 1: DASHBOARD EJECUTIVO NACIONAL / LÍDER / TIENDA
            ==================================================================== */}
         {activeTab === 'dashboard' && <DashboardTab />}
+        {activeTab === 'regiones' && <RegionesTab />}
         {activeTab === 'resumen' && <ResumenTab />}
         {activeTab === 'captura' && <CapturaTab />}
         {activeTab === 'tiendas' && <TiendasTab />}

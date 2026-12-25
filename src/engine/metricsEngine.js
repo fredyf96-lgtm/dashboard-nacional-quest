@@ -271,19 +271,74 @@ export function computeDashboardAnalytics({
     const lyTicketsCutoff = sliceToCutoff.reduce((acc, d) => acc + (Number(d.ticketsLY) || 0), 0);
     const lyTrafficCutoff = sliceToCutoff.reduce((acc, d) => acc + (Number(d.trafficLY) || 0), 0);
 
+    // Crecimiento YoY Comparables (Same-Store): excluye tiendas nuevas sin ventas el año pasado
+    let comparableSalesCutoff = 0;
+    let comparableUnitsCutoff = 0;
+    let comparableTicketsCutoff = 0;
+    let comparableTrafficCutoff = 0;
+    let comparableSensorTicketsCutoff = 0;
+    let comparableSensorTrafficCutoff = 0;
     let lySensorTicketsCutoff = 0;
     let lySensorTrafficCutoff = 0;
+    let comparableStoresCount = 0;
+    let newStoresCount = 0;
+    let newStoresSales = 0;
+
     activeStores.forEach((st) => {
       const rows = records.stores[st.id] || [];
+      let stSales = 0;
+      let stUnits = 0;
+      let stTickets = 0;
+      let stTraffic = 0;
+      let stSensorTickets = 0;
+      let stSensorTraffic = 0;
+      let stSalesLY = 0;
+      let stSensorTicketsLY = 0;
+      let stSensorTrafficLY = 0;
+
       for (let idx = effectiveStartDay - 1; idx < effectiveCutoffDay; idx++) {
         const r = rows[idx];
-        const rTrafficLY = Number(r?.trafficLY) || 0;
-        if (r && dailyAll[idx]?.matchesFilter && rTrafficLY > 0) {
-          lySensorTicketsCutoff += Number(r.ticketsLY) || 0;
-          lySensorTrafficCutoff += rTrafficLY;
+        if (!r || !dailyAll[idx]?.matchesFilter) continue;
+        const rSales = Number(r.sales) || 0;
+        const rUnits = Number(r.units) || 0;
+        const rTickets = Number(r.tickets) || 0;
+        const rTraffic = Number(r.traffic) || 0;
+        const rSalesLY = Number(r.salesLY) || 0;
+        const rTrafficLY = Number(r.trafficLY) || 0;
+
+        stSales += rSales;
+        stUnits += rUnits;
+        stTickets += rTickets;
+        stTraffic += rTraffic;
+        stSalesLY += rSalesLY;
+
+        if (rTraffic > 0) {
+          stSensorTickets += rTickets;
+          stSensorTraffic += rTraffic;
+        }
+        if (rTrafficLY > 0) {
+          stSensorTicketsLY += Number(r.ticketsLY) || 0;
+          stSensorTrafficLY += rTrafficLY;
         }
       }
+
+      if (stSalesLY > 0) {
+        comparableStoresCount += 1;
+        comparableSalesCutoff += stSales;
+        comparableUnitsCutoff += stUnits;
+        comparableTicketsCutoff += stTickets;
+        comparableTrafficCutoff += stTraffic;
+        comparableSensorTicketsCutoff += stSensorTickets;
+        comparableSensorTrafficCutoff += stSensorTraffic;
+        lySensorTicketsCutoff += stSensorTicketsLY;
+        lySensorTrafficCutoff += stSensorTrafficLY;
+      } else if (stSales > 0) {
+        newStoresCount += 1;
+        newStoresSales += stSales;
+      }
     });
+
+    const isSingleNewStore = activeStores.length === 1 && newStoresCount === 1;
 
     const cumCompliance =
       cumPptoCutoff > 0 ? (cumSalesCutoff / cumPptoCutoff) * 100 : 0;
@@ -301,6 +356,23 @@ export function computeDashboardAnalytics({
         ? cumSensorSalesCutoff / cumSensorTicketsCutoff
         : cumPPF;
 
+    const compConvCutoff =
+      comparableSensorTrafficCutoff > 0
+        ? (comparableSensorTicketsCutoff / comparableSensorTrafficCutoff) * 100
+        : 0;
+    const compAPFCutoff =
+      comparableTicketsCutoff > 0
+        ? comparableUnitsCutoff / comparableTicketsCutoff
+        : 0;
+    const compPPFCutoff =
+      comparableTicketsCutoff > 0
+        ? comparableSalesCutoff / comparableTicketsCutoff
+        : 0;
+    const compPPACutoff =
+      comparableUnitsCutoff > 0
+        ? comparableSalesCutoff / comparableUnitsCutoff
+        : 0;
+
     const lyConvCutoff =
       lySensorTrafficCutoff > 0
         ? (lySensorTicketsCutoff / lySensorTrafficCutoff) * 100
@@ -314,28 +386,28 @@ export function computeDashboardAnalytics({
 
     const varSalesYoY =
       lySalesCutoff > 0
-        ? ((cumSalesCutoff - lySalesCutoff) / lySalesCutoff) * 100
+        ? ((comparableSalesCutoff - lySalesCutoff) / lySalesCutoff) * 100
         : 0;
     const varUnitsYoY =
       lyUnitsCutoff > 0
-        ? ((cumUnitsCutoff - lyUnitsCutoff) / lyUnitsCutoff) * 100
+        ? ((comparableUnitsCutoff - lyUnitsCutoff) / lyUnitsCutoff) * 100
         : 0;
     const varTicketsYoY =
       lyTicketsCutoff > 0
-        ? ((cumTicketsCutoff - lyTicketsCutoff) / lyTicketsCutoff) * 100
+        ? ((comparableTicketsCutoff - lyTicketsCutoff) / lyTicketsCutoff) * 100
         : 0;
     const varTrafficYoY =
       lyTrafficCutoff > 0
-        ? ((cumTrafficCutoff - lyTrafficCutoff) / lyTrafficCutoff) * 100
+        ? ((comparableTrafficCutoff - lyTrafficCutoff) / lyTrafficCutoff) * 100
         : 0;
     const varConvPP =
-      lyConvCutoff > 0 || cumConversion > 0 ? cumConversion - lyConvCutoff : 0;
+      lyConvCutoff > 0 || compConvCutoff > 0 ? compConvCutoff - lyConvCutoff : 0;
     const varPPFYoY =
-      lyPPFCutoff > 0 ? ((cumPPF - lyPPFCutoff) / lyPPFCutoff) * 100 : 0;
+      lyPPFCutoff > 0 ? ((compPPFCutoff - lyPPFCutoff) / lyPPFCutoff) * 100 : 0;
     const varAPFYoY =
-      lyAPFCutoff > 0 ? ((cumAPF - lyAPFCutoff) / lyAPFCutoff) * 100 : 0;
+      lyAPFCutoff > 0 ? ((compAPFCutoff - lyAPFCutoff) / lyAPFCutoff) * 100 : 0;
     const varPPAYoY =
-      lyPPACutoff > 0 ? ((cumPPA - lyPPACutoff) / lyPPACutoff) * 100 : 0;
+      lyPPACutoff > 0 ? ((compPPACutoff - lyPPACutoff) / lyPPACutoff) * 100 : 0;
 
     const hasActivityCutoff =
       cumSalesCutoff > 0 || cumTicketsCutoff > 0 || cumTrafficCutoff > 0;
@@ -553,8 +625,10 @@ export function computeDashboardAnalytics({
       const hasSensor = sTraffic > 0 || st.cia === '1';
       const compliance = ppto > 0 ? (sales / ppto) * 100 : 0;
       const debt = sales - ppto;
+      const isNewStore = sales > 0 && salesLY <= 0;
+      const isComparableYoY = salesLY > 0;
       const varSalesYoYStore =
-        salesLY > 0 ? ((sales - salesLY) / salesLY) * 100 : 0;
+        salesLY > 0 ? ((sales - salesLY) / salesLY) * 100 : null;
       const conversion = sTraffic > 0 ? (sTickets / sTraffic) * 100 : null;
       const apf = tickets > 0 ? units / tickets : 0;
       const ppf = tickets > 0 ? sales / tickets : 0;
@@ -605,6 +679,8 @@ export function computeDashboardAnalytics({
         unitsLY,
         ticketsLY,
         trafficLY,
+        isNewStore,
+        isComparableYoY,
         varSalesYoY: varSalesYoYStore,
         units,
         tickets,
@@ -630,7 +706,7 @@ export function computeDashboardAnalytics({
     const visibleIds = new Set(visibleStores.map((s) => s.id));
     const storesList = allStoresMetrics.filter((s) => visibleIds.has(s.id));
 
-    // Resumen consolidado por Líder (para gráficos nacionales legibles)
+    // Resumen consolidado por Líder (crecimiento YoY sobre tiendas comparables)
     const leadersMap = {};
     storesList.forEach((st) => {
       const ld = st.leader || 'Sin Líder';
@@ -640,8 +716,12 @@ export function computeDashboardAnalytics({
           shortName: getShortLeaderName(ld),
           storesCount: 0,
           storesWithSales: 0,
+          comparableStoresCount: 0,
+          newStoresCount: 0,
+          newStoresSales: 0,
           ppto: 0,
           sales: 0,
+          comparableSales: 0,
           salesLY: 0,
           units: 0,
           tickets: 0,
@@ -657,6 +737,13 @@ export function computeDashboardAnalytics({
       b.ppto += Number(st.ppto) || 0;
       b.sales += Number(st.sales) || 0;
       b.salesLY += Number(st.salesLY) || 0;
+      if (st.salesLY > 0) {
+        b.comparableStoresCount += 1;
+        b.comparableSales += Number(st.sales) || 0;
+      } else if (st.sales > 0) {
+        b.newStoresCount += 1;
+        b.newStoresSales += Number(st.sales) || 0;
+      }
       b.units += Number(st.units) || 0;
       b.tickets += Number(st.tickets) || 0;
       b.traffic += Number(st.traffic) || 0;
@@ -673,7 +760,7 @@ export function computeDashboardAnalytics({
         compliance: b.ppto > 0 ? (b.sales / b.ppto) * 100 : 0,
         debt: b.sales - b.ppto,
         varSalesYoY:
-          b.salesLY > 0 ? ((b.sales - b.salesLY) / b.salesLY) * 100 : 0,
+          b.salesLY > 0 ? ((b.comparableSales - b.salesLY) / b.salesLY) * 100 : null,
         conversion: b.sTraffic > 0 ? (b.sTickets / b.sTraffic) * 100 : null,
         apf: b.tickets > 0 ? b.units / b.tickets : 0,
         ppf: b.tickets > 0 ? b.sales / b.tickets : 0,
@@ -759,6 +846,14 @@ export function computeDashboardAnalytics({
       lyUnitsCutoff,
       lyTicketsCutoff,
       lyTrafficCutoff,
+      comparableSalesCutoff,
+      comparableUnitsCutoff,
+      comparableTicketsCutoff,
+      comparableTrafficCutoff,
+      comparableStoresCount,
+      newStoresCount,
+      newStoresSales,
+      isSingleNewStore,
       lyConvCutoff,
       lyAPFCutoff,
       lyPPFCutoff,

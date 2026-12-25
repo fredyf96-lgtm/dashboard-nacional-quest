@@ -141,7 +141,15 @@ export default function TiendasTab() {
                             s.salesLY > 0 ? getSignedTextColor(s.varSalesYoY) : 'text-slate-950'
                           }`}
                         >
-                          {s.salesLY > 0 ? fmtPct(s.varSalesYoY, 1, true) : '-'}
+                          {s.salesLY > 0 ? (
+                            fmtPct(s.varSalesYoY, 1, true)
+                          ) : s.isNewStore ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-200 text-[10px] font-extrabold">
+                              Tienda Nueva
+                            </span>
+                          ) : (
+                            '-'
+                          )}
                         </td>
                         <td className="py-2.5 px-2 text-right text-slate-950">{fmtPct(s.share, 1)}</td>
                         <td className="py-2.5 px-2 text-right text-slate-950">

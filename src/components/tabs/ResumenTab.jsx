@@ -131,13 +131,26 @@ export default function ResumenTab() {
                             {fmtCOP(ld.debt)}
                           </td>
                           <td
+                            title={
+                              ld.newStoresCount > 0
+                                ? `Crecimiento comparables (excluye ${ld.newStoresCount} tienda(s) nueva(s))`
+                                : undefined
+                            }
                             className={`py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${
                               ld.salesLY > 0
                                 ? getSignedTextColor(ld.varSalesYoY)
                                 : 'text-slate-500'
                             }`}
                           >
-                            {ld.salesLY > 0 ? fmtPct(ld.varSalesYoY, 1, true) : '-'}
+                            {ld.salesLY > 0 ? (
+                              fmtPct(ld.varSalesYoY, 1, true)
+                            ) : ld.newStoresCount > 0 ? (
+                              <span className="inline-block px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[10px] font-extrabold">
+                                Tienda Nueva
+                              </span>
+                            ) : (
+                              '-'
+                            )}
                           </td>
                           <td className="py-2.5 px-2.5 text-right text-slate-950">
                             {ld.conversion !== null ? fmtPct(ld.conversion, 1) : 'N/A'}
@@ -231,10 +244,19 @@ export default function ResumenTab() {
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       <tr>
-                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Venta ($)</td>
+                        <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">
+                          Venta ($)
+                          {analytics.newStoresCount > 0 && !analytics.isSingleNewStore && (
+                            <span className="block text-[10px] font-bold text-sky-700">
+                              Var. comparables (excl. {analytics.newStoresCount} tienda{analytics.newStoresCount === 1 ? '' : 's'} nueva{analytics.newStoresCount === 1 ? '' : 's'})
+                            </span>
+                          )}
+                        </td>
                         <td className="py-2.5 px-2.5 text-right font-bold text-slate-950 whitespace-nowrap">{fmtCOP(analytics.cumSalesCutoff)}</td>
                         <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">{fmtCOP(analytics.lySalesCutoff)}</td>
-                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${getSignedTextColor(analytics.varSalesYoY)}`}>{fmtPct(analytics.varSalesYoY, 1, true)}</td>
+                        <td className={`py-2.5 px-3 sm:px-4 text-right font-extrabold whitespace-nowrap ${analytics.isSingleNewStore ? 'text-sky-800' : getSignedTextColor(analytics.varSalesYoY)}`}>
+                          {analytics.isSingleNewStore ? 'Tienda Nueva' : analytics.lySalesCutoff > 0 ? fmtPct(analytics.varSalesYoY, 1, true) : '-'}
+                        </td>
                       </tr>
                       <tr>
                         <td className="py-2.5 px-3 sm:px-4 font-semibold text-slate-950">Unidades (#)</td>

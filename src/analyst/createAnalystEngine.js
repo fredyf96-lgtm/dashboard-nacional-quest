@@ -1501,6 +1501,8 @@ export function createAnalystEngine({
             st.sales,
             1
           )} vs ${fmtMillions(st.salesLY, 1)}).`
+        : st.isNewStore
+        ? `• Frente a ${prevYear}: *Tienda Nueva* (sin venta en ${prevYear}).`
         : `• Frente a ${prevYear}: sin base ${prevYear} cargada.`;
 
     const convTxt = hasConv
@@ -1883,10 +1885,14 @@ export function createAnalystEngine({
     return {
       title: `Comparativo vs ${prevYear} (${dateRangeLabel})`,
       lines: [
-        `• Venta: *${fmtPct(analytics.varSalesYoY, 1, true)}* (${fmtMillions(
-          analytics.cumSalesCutoff,
+        `• Venta comparables: *${fmtPct(analytics.varSalesYoY, 1, true)}* (${fmtMillions(
+          analytics.comparableSalesCutoff,
           1
-        )} vs ${fmtMillions(analytics.lySalesCutoff, 1)} en ${prevYear}).`,
+        )} vs ${fmtMillions(analytics.lySalesCutoff, 1)} en ${prevYear}${
+          analytics.newStoresCount > 0
+            ? ` · excl. ${analytics.newStoresCount} tienda${analytics.newStoresCount === 1 ? '' : 's'} nueva${analytics.newStoresCount === 1 ? '' : 's'}`
+            : ''
+        }).`,
         `• Facturas: *${fmtPct(analytics.varTicketsYoY, 1, true)}* | Unidades: *${fmtPct(
           analytics.varUnitsYoY,
           1,

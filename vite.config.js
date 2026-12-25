@@ -9,6 +9,9 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('/src/analyst/')) return 'coach-ia';
+          if (id.includes('@svg-maps/colombia') || id.includes('/src/config/colombiaGeo')) {
+            return 'colombia-map';
+          }
           if (!id.includes('node_modules')) return;
           if (id.includes('firebase')) return 'vendor-firebase';
           if (id.includes('recharts') || id.includes('d3-')) return 'vendor-recharts';
