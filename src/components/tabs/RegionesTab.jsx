@@ -1,18 +1,16 @@
-import React, { useState, useMemo, useRef } from 'react';
-import colombiaMap from '@svg-maps/colombia';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   MapPin,
   Maximize2,
   Minimize2,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
   Search,
   Globe2,
   Store,
   TrendingUp,
   X,
   Eye,
+  ArrowLeft,
+  Navigation,
 } from 'lucide-react';
 import {
   fmtCOP,
@@ -25,30 +23,14 @@ import {
 import {
   COLOMBIA_REGIONS,
   REGION_BY_ID,
-  DEPARTMENT_INFO,
   aggregateRegionalAnalytics,
 } from '../../config/colombiaGeo';
 import { getSignedTextColor } from '../../utils/chartHelpers';
 import { useSortableRows } from '../../hooks/useSortableRows';
 import SortTh from '../common/SortTh';
 import ScopeFilterBar from '../layout/ScopeFilterBar';
+import ColombiaInteractiveMap from '../map/ColombiaInteractiveMap';
 import { useDashboard } from '../../context/DashboardContext';
-
-const MAP_WIDTH = 613;
-const MAP_HEIGHT = 694;
-
-// Encuadres (viewBox: [x, y, w, h]) para hacer zoom automático al elegir una región
-const REGION_VIEWBOX = {
-  ALL: [70, 0, 540, 694],
-  CARIBE: [195, 0, 250, 235],
-  ANTIOQUIA_CHOCO: [140, 145, 200, 225],
-  EJE_CAFETERO: [200, 270, 125, 110],
-  VALLE_PACIFICO: [100, 305, 180, 215],
-  CENTRO_BOGOTA: [200, 225, 210, 240],
-  SANTANDERES: [280, 130, 145, 165],
-  ORINOQUIA_AMAZONIA: [185, 220, 425, 474],
-  NACIONAL_DIGITAL: [70, 0, 540, 694],
-};
 
 const INDICATOR_OPTIONS = [
   { id: 'sales', label: 'Venta ($M)', short: 'Venta' },
@@ -79,7 +61,9 @@ function formatMetricBadge(item, indicator) {
   if (indicator === 'sales') return fmtMillions(item.sales, 1);
   if (indicator === 'compliance') return fmtPct(item.compliance, 1);
   if (indicator === 'varSalesYoY') {
-    if (item.varSalesYoY === null) return item.isAllNewStores ? 'Nueva' : '—';
+    if (item.varSalesYoY === null) {
+      return item.isAllNewStores || item.isNewStore ? 'Nueva' : '—';
+    }
     return fmtPct(item.varSalesYoY, 1, true);
   }
   if (indicator === 'debt') return fmtMillions(item.debt, 1, true);
@@ -108,7 +92,9 @@ function getMarkerColor(item, indicator, config) {
     return '#E11D48';
   }
   if (indicator === 'varSalesYoY') {
-    if (item.varSalesYoY === null) return item.isAllNewStores ? '#0284C7' : '#94A3B8';
+    if (item.varSalesYoY === null) {
+      return item.isAllNewStores || item.isNewStore ? '#0284C7' : '#94A3B8';
+    }
     return item.varSalesYoY >= 0 ? '#059669' : '#E11D48';
   }
   if (indicator === 'debt' || indicator === 'impactNet') {
@@ -118,54 +104,29 @@ function getMarkerColor(item, indicator, config) {
   if (indicator === 'conversion') {
     if (item.conversion === null) return '#94A3B8';
     const target = Number(config?.targetConversion) || 20;
-    return item.conversion >= target ? '#059669' : item.conversion >= target - 3 ? '#D97706' : '#E11D48';
+    return item.conversion >= target
+      ? '#059669'
+      : item.conversion >= target - 3
+      ? '#D97706'
+      : '#E11D48';
   }
   if (indicator === 'apf') {
     const target = Number(config?.targetAPF) || 2.1;
-    return item.apf >= target ? '#059669' : item.apf >= target - 0.15 ? '#D97706' : '#E11D48';
+    return item.apf >= target
+      ? '#059669'
+      : item.apf >= target - 0.15
+      ? '#D97706'
+      : '#E11D48';
   }
   if (indicator === 'ppf') {
     const target = Number(config?.targetPPF) || 185000;
-    return item.ppf >= target ? '#059669' : item.ppf >= target * 0.92 ? '#D97706' : '#E11D48';
+    return item.ppf >= target
+      ? '#059669'
+      : item.ppf >= target * 0.92
+      ? '#D97706'
+      : '#E11D48';
   }
   return '#0D9488';
-}
-
-function getDepartmentFill(deptMetric, regionId, isRegionActive, indicator, config) {
-  if (!isRegionActive) return '#F1F5F9';
-  if (!deptMetric || deptMetric.storesCount === 0) {
-    const reg = REGION_BY_ID[regionId];
-    return reg ? `${reg.mapFill}66` : '#F8FAFC';
-  }
-  if (indicator === 'compliance' && deptMetric.ppto > 0) {
-    if (deptMetric.compliance >= 100) return '#A7F3D0';
-    if (deptMetric.compliance >= 92) return '#FDE68A';
-    return '#FECDD3';
-  }
-  if (indicator === 'varSalesYoY') {
-    if (deptMetric.varSalesYoY === null) {
-      return deptMetric.isAllNewStores ? '#BAE6FD' : '#E2E8F0';
-    }
-    return deptMetric.varSalesYoY >= 0 ? '#A7F3D0' : '#FECDD3';
-  }
-  if (indicator === 'debt' || indicator === 'impactNet') {
-    const v = indicator === 'debt' ? deptMetric.debt : deptMetric.impactNet;
-    return v >= 0 ? '#A7F3D0' : '#FECDD3';
-  }
-  if (indicator === 'conversion' && deptMetric.conversion !== null) {
-    const target = Number(config?.targetConversion) || 20;
-    return deptMetric.conversion >= target ? '#A7F3D0' : '#FECDD3';
-  }
-  if (indicator === 'apf' && deptMetric.tickets > 0) {
-    const target = Number(config?.targetAPF) || 2.1;
-    return deptMetric.apf >= target ? '#A7F3D0' : '#FECDD3';
-  }
-  if (indicator === 'ppf' && deptMetric.tickets > 0) {
-    const target = Number(config?.targetPPF) || 185000;
-    return deptMetric.ppf >= target ? '#A7F3D0' : '#FECDD3';
-  }
-  const reg = REGION_BY_ID[regionId];
-  return reg ? reg.mapFill : '#CCFBF1';
 }
 
 export default function RegionesTab() {
@@ -181,16 +142,13 @@ export default function RegionesTab() {
   } = useDashboard();
 
   const [regionFilter, setRegionFilter] = useState('ALL');
+  const [cityFilter, setCityFilter] = useState('ALL');
   const [citySearch, setCitySearch] = useState('');
   const [selectedCityId, setSelectedCityId] = useState(null);
-  const [hoveredCityId, setHoveredCityId] = useState(null);
+  const [selectedStoreId, setSelectedStoreId] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [labelMode, setLabelMode] = useState('smart'); // 'smart' | 'all' | 'none'
-
-  // Estado de vista interactiva (zoom y desplazamiento libre sin distorsión)
-  const [viewBox, setViewBox] = useState(REGION_VIEWBOX.ALL);
-  const dragRef = useRef({ active: false, startX: 0, startY: 0, origVb: REGION_VIEWBOX.ALL });
-  const svgRef = useRef(null);
+  const [focusTrigger, setFocusTrigger] = useState(0);
 
   const mapIndicator = INDICATOR_OPTIONS.some((o) => o.id === rankingIndicator)
     ? rankingIndicator
@@ -200,6 +158,13 @@ export default function RegionesTab() {
     () => aggregateRegionalAnalytics(analytics.storesList || []),
     [analytics.storesList]
   );
+
+  // Ciudades disponibles en la región seleccionada para el filtro desplegable de Ciudad
+  const cityDropdownOptions = useMemo(() => {
+    return regionalData.cities
+      .filter((c) => !c.isVirtual && (regionFilter === 'ALL' || c.regionId === regionFilter))
+      .sort((a, b) => b.storesCount - a.storesCount || b.sales - a.sales);
+  }, [regionalData.cities, regionFilter]);
 
   const filteredCities = useMemo(() => {
     const q = citySearch
@@ -211,6 +176,7 @@ export default function RegionesTab() {
     return regionalData.cities
       .filter((c) => {
         if (regionFilter !== 'ALL' && c.regionId !== regionFilter) return false;
+        if (cityFilter !== 'ALL' && c.id !== cityFilter) return false;
         if (!q) return true;
         const normCity = `${c.name} ${c.departmentName} ${c.regionName}`
           .normalize('NFD')
@@ -226,7 +192,7 @@ export default function RegionesTab() {
         if (vb === null) return -1;
         return vb - va;
       });
-  }, [regionalData.cities, regionFilter, citySearch, mapIndicator]);
+  }, [regionalData.cities, regionFilter, cityFilter, citySearch, mapIndicator]);
 
   const physicalCities = useMemo(
     () => filteredCities.filter((c) => !c.isVirtual),
@@ -238,150 +204,105 @@ export default function RegionesTab() {
     [filteredCities]
   );
 
-  const maxCitySales = useMemo(
-    () => Math.max(1, ...physicalCities.map((c) => c.sales || c.ppto || 1)),
-    [physicalCities]
-  );
+  // Ciudad enfocada en modo tiendas (cuando se selecciona una ciudad en el filtro)
+  const focusedCityObj = useMemo(() => {
+    if (cityFilter === 'ALL') return null;
+    return regionalData.cities.find((c) => c.id === cityFilter) || null;
+  }, [cityFilter, regionalData.cities]);
+
+  const mapMode = focusedCityObj && !focusedCityObj.isVirtual ? 'stores' : 'cities';
 
   const activeCity = useMemo(() => {
-    const targetId = selectedCityId || hoveredCityId;
-    if (!targetId) return filteredCities[0] || null;
-    return (
-      regionalData.cities.find((c) => c.id === targetId) ||
-      filteredCities[0] ||
-      null
-    );
-  }, [selectedCityId, hoveredCityId, filteredCities, regionalData.cities]);
+    if (focusedCityObj) return focusedCityObj;
+    if (selectedCityId) {
+      const found = regionalData.cities.find((c) => c.id === selectedCityId);
+      if (found) return found;
+    }
+    return filteredCities[0] || null;
+  }, [focusedCityObj, selectedCityId, filteredCities, regionalData.cities]);
+
+  const activeStore = useMemo(() => {
+    if (!focusedCityObj || !selectedStoreId) return null;
+    return focusedCityObj.stores.find((s) => s.id === selectedStoreId) || null;
+  }, [focusedCityObj, selectedStoreId]);
 
   const citiesTableSort = useSortableRows(filteredCities, 'sales', 'desc');
 
-  const zoomScale = useMemo(
-    () => Math.max(1, REGION_VIEWBOX.ALL[2] / Math.max(40, viewBox[2])),
-    [viewBox]
-  );
-
-  const handleSelectRegion = (nextRegionId) => {
+  const handleSelectRegion = useCallback((nextRegionId) => {
     setRegionFilter(nextRegionId);
-    setViewBox(REGION_VIEWBOX[nextRegionId] || REGION_VIEWBOX.ALL);
+    setCityFilter('ALL');
     setSelectedCityId(null);
-  };
+    setSelectedStoreId(null);
+    setFocusTrigger((n) => n + 1);
+  }, []);
 
-  const handleZoom = (factor) => {
-    setViewBox(([vx, vy, vw, vh]) => {
-      const nextW = Math.max(70, Math.min(MAP_WIDTH, vw * factor));
-      const nextH = (nextW / MAP_WIDTH) * MAP_HEIGHT;
-      const cx = vx + vw / 2;
-      const cy = vy + vh / 2;
-      const nx = Math.max(-40, Math.min(MAP_WIDTH - nextW + 40, cx - nextW / 2));
-      const ny = Math.max(-40, Math.min(MAP_HEIGHT - nextH + 40, cy - nextH / 2));
-      return [nx, ny, nextW, nextH];
-    });
-  };
+  const handleSelectCityFilter = useCallback((nextCityId) => {
+    setCityFilter(nextCityId);
+    setSelectedCityId(nextCityId === 'ALL' ? null : nextCityId);
+    setSelectedStoreId(null);
+    setFocusTrigger((n) => n + 1);
+  }, []);
 
-  const handleResetView = () => {
-    setRegionFilter('ALL');
-    setCitySearch('');
-    setViewBox(REGION_VIEWBOX.ALL);
-    setSelectedCityId(null);
-  };
-
-  const handleFocusCity = (city) => {
+  const handleMarkerClickCity = useCallback((city) => {
     if (!city) return;
     setSelectedCityId(city.id);
-    if (!city.isVirtual) {
-      const w = 135;
-      const h = (w / MAP_WIDTH) * MAP_HEIGHT;
-      const nx = Math.max(-20, Math.min(MAP_WIDTH - w + 20, city.x - w / 2));
-      const ny = Math.max(-20, Math.min(MAP_HEIGHT - h + 20, city.y - h / 2));
-      setViewBox([nx, ny, w, h]);
+    // Si tiene varias tiendas y ya estaba seleccionada (o clic directo), entrar a ver sus tiendas
+    if (city.storesCount > 1 && !city.isVirtual) {
+      setCityFilter(city.id);
+      setSelectedStoreId(null);
+      setFocusTrigger((n) => n + 1);
     }
-  };
+  }, []);
 
-  const handlePointerDown = (e) => {
-    if (e.target.closest('[data-city-marker="1"]')) return;
-    dragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      origVb: viewBox,
-    };
-  };
+  const handleMarkerClickStore = useCallback((st) => {
+    if (!st) return;
+    setSelectedStoreId(st.id);
+  }, []);
 
-  const handlePointerMove = (e) => {
-    if (!dragRef.current.active || !svgRef.current) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const [ox, oy, ow, oh] = dragRef.current.origVb;
-    const dx = ((e.clientX - dragRef.current.startX) / rect.width) * ow;
-    const dy = ((e.clientY - dragRef.current.startY) / rect.height) * oh;
-    setViewBox([
-      Math.max(-80, Math.min(MAP_WIDTH - ow + 80, ox - dx)),
-      Math.max(-80, Math.min(MAP_HEIGHT - oh + 80, oy - dy)),
-      ow,
-      oh,
-    ]);
-  };
-
-  const handlePointerUp = () => {
-    dragRef.current.active = false;
-  };
-
-  const handleWheel = (e) => {
-    if (!e.ctrlKey && !isFullscreen) return;
-    e.preventDefault();
-    handleZoom(e.deltaY > 0 ? 1.18 : 0.84);
-  };
-
-  // Qué ciudades muestran etiqueta fija para evitar sobreposición
-  const visibleLabelIds = useMemo(() => {
-    if (labelMode === 'none') return new Set();
-    if (labelMode === 'all' || zoomScale >= 2.2) {
-      return new Set(physicalCities.map((c) => c.id));
-    }
-    // En vista nacional: top 14 por ventas/presupuesto + seleccionada + hover
-    const topIds = [...physicalCities]
-      .sort((a, b) => (b.sales || b.ppto) - (a.sales || a.ppto))
-      .slice(0, 14)
-      .map((c) => c.id);
-    if (selectedCityId) topIds.push(selectedCityId);
-    if (hoveredCityId) topIds.push(hoveredCityId);
-    return new Set(topIds);
-  }, [labelMode, zoomScale, physicalCities, selectedCityId, hoveredCityId]);
+  const handleBackToColombia = useCallback(() => {
+    setCityFilter('ALL');
+    setSelectedStoreId(null);
+    setFocusTrigger((n) => n + 1);
+  }, []);
 
   const activeIndicatorMeta =
     INDICATOR_OPTIONS.find((o) => o.id === mapIndicator) || INDICATOR_OPTIONS[0];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* BARRA DE FILTROS GLOBALES (LÍDER, CANAL, TIENDA, ACTIVACIONES, FECHAS) */}
       <ScopeFilterBar />
 
-      {/* ENCABEZADO + CONTROLES DINÁMICOS ESTILO RANKING */}
-      <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 rounded-xl shadow-xs space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-teal-500/20 text-teal-300">
+      {/* ENCABEZADO + SELECTOR DINÁMICO DE INDICADOR + FILTRO POR CIUDAD Y REGIÓN */}
+      <div className="bg-[#0F172A] text-white px-3.5 sm:px-5 py-3.5 rounded-xl shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-lg bg-teal-500/20 text-teal-300 shrink-0">
               <Globe2 className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
-                ANÁLISIS POR REGIÓN Y CIUDADES DE COLOMBIA · {dateRangeLabel}
+            <div className="min-w-0">
+              <h2 className="text-xs sm:text-base font-extrabold uppercase tracking-wide truncate">
+                MAPA INTERACTIVO POR REGIONES, CIUDADES Y TIENDAS · {dateRangeLabel}
               </h2>
-              <p className="text-[11px] sm:text-xs text-slate-300">
-                {activeScopeLabel} · {physicalCities.length} ciudades mapeadas ·{' '}
-                {filteredCities.reduce((a, c) => a + c.storesCount, 0)} tiendas
+              <p className="text-[11px] sm:text-xs text-slate-300 truncate">
+                {focusedCityObj
+                  ? `Vista por ubicación en ${focusedCityObj.name} (${focusedCityObj.storesCount} tiendas)`
+                  : `${activeScopeLabel} · ${physicalCities.length} ciudades · ${filteredCities.reduce(
+                      (a, c) => a + c.storesCount,
+                      0
+                    )} tiendas`}
               </p>
             </div>
           </div>
 
-          {/* SELECTOR DINÁMICO DE INDICADOR (IGUAL AL RANKING DE DASHBOARD) */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-extrabold text-teal-300">Indicador ►</span>
-            <div className="bg-white/10 border border-white/20 rounded-lg px-2.5 py-1.5">
+          {/* SELECTORES DINÁMICOS: INDICADOR + CIUDAD + PANTALLA COMPLETA */}
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="flex items-center gap-1.5 bg-white/10 border border-white/20 rounded-lg px-2.5 py-1.5 flex-1 sm:flex-initial">
+              <span className="text-[11px] font-extrabold text-teal-300 shrink-0">Indicador:</span>
               <select
                 value={mapIndicator}
                 onChange={(e) => setRankingIndicator(e.target.value)}
-                className="bg-transparent text-xs sm:text-sm font-extrabold text-white focus:outline-none cursor-pointer"
+                className="bg-transparent text-xs font-extrabold text-white focus:outline-none cursor-pointer w-full sm:w-auto"
               >
                 {INDICATOR_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id} className="text-slate-950">
@@ -391,15 +312,34 @@ export default function RegionesTab() {
               </select>
             </div>
 
+            <div className="flex items-center gap-1.5 bg-teal-500/20 border border-teal-400/50 rounded-lg px-2.5 py-1.5 flex-1 sm:flex-initial">
+              <MapPin className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+              <select
+                value={cityFilter}
+                onChange={(e) => handleSelectCityFilter(e.target.value)}
+                aria-label="Filtrar por ciudad"
+                className="bg-transparent text-xs font-extrabold text-white focus:outline-none cursor-pointer w-full sm:w-auto"
+              >
+                <option value="ALL" className="text-slate-950">
+                  Todas las ciudades ({cityDropdownOptions.length})
+                </option>
+                {cityDropdownOptions.map((c) => (
+                  <option key={c.id} value={c.id} className="text-slate-950">
+                    {c.name} ({c.storesCount} {c.storesCount === 1 ? 'tienda' : 'tiendas'})
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <button
               type="button"
               onClick={() => setIsFullscreen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#0D9488] hover:bg-teal-600 text-white cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#0D9488] hover:bg-teal-600 text-white cursor-pointer"
             >
               {isFullscreen ? (
                 <>
                   <Minimize2 className="w-3.5 h-3.5" />
-                  <span>Salir pantalla completa</span>
+                  <span>Salir</span>
                 </>
               ) : (
                 <>
@@ -411,14 +351,14 @@ export default function RegionesTab() {
           </div>
         </div>
 
-        {/* PÍLDORAS DE FILTRO POR REGIÓN + BUSCADOR DE CIUDAD */}
+        {/* PÍLDORAS DE REGIÓN + BUSCADOR */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => handleSelectRegion('ALL')}
               className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold transition-colors cursor-pointer ${
-                regionFilter === 'ALL'
+                regionFilter === 'ALL' && cityFilter === 'ALL'
                   ? 'bg-teal-400 text-slate-950'
                   : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
@@ -451,7 +391,7 @@ export default function RegionesTab() {
             })}
           </div>
 
-          <div className="relative min-w-[190px] flex-1 sm:flex-initial">
+          <div className="relative min-w-[180px] flex-1 sm:flex-initial">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -482,21 +422,35 @@ export default function RegionesTab() {
         }
       >
         {isFullscreen && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 px-2 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 px-1 text-white">
             <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold uppercase">
               <MapPin className="w-4 h-4 text-teal-400" />
               <span>
-                Mapa de Colombia · {activeIndicatorMeta.label} ·{' '}
-                {regionFilter === 'ALL'
-                  ? 'Toda Colombia'
-                  : REGION_BY_ID[regionFilter]?.name}
+                {focusedCityObj
+                  ? `Tiendas en ${focusedCityObj.name}`
+                  : regionFilter === 'ALL'
+                  ? 'Mapa de Colombia'
+                  : REGION_BY_ID[regionFilter]?.name}{' '}
+                · {activeIndicatorMeta.short}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={cityFilter}
+                onChange={(e) => handleSelectCityFilter(e.target.value)}
+                className="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs font-extrabold text-white cursor-pointer"
+              >
+                <option value="ALL">Todas las ciudades</option>
+                {cityDropdownOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.storesCount})
+                  </option>
+                ))}
+              </select>
               <select
                 value={mapIndicator}
                 onChange={(e) => setRankingIndicator(e.target.value)}
-                className="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-xs font-extrabold text-white cursor-pointer"
+                className="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs font-extrabold text-white cursor-pointer"
               >
                 {INDICATOR_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -520,55 +474,36 @@ export default function RegionesTab() {
           className={`grid grid-cols-1 xl:grid-cols-12 ${
             isFullscreen
               ? 'flex-1 min-h-0 bg-white rounded-xl overflow-hidden'
-              : 'min-h-[78vh] lg:min-h-[84vh]'
+              : 'min-h-[72vh] lg:min-h-[82vh]'
           }`}
         >
-          {/* LIENZO GIGANTE DEL MAPA DE COLOMBIA (OCUPA 8 DE 12 COLS EN DESKTOP Y 100% EN MÓVIL) */}
-          <div
-            className="xl:col-span-8 relative bg-gradient-to-br from-sky-50 via-slate-50 to-teal-50/40 border-b xl:border-b-0 xl:border-r border-slate-200 flex flex-col select-none overflow-hidden"
-            style={{ minHeight: isFullscreen ? '100%' : '76vh' }}
-          >
-            {/* CONTROLES FLOTANTES DE ZOOM, ETIQUETAS Y RESET */}
-            <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex items-center bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-sm p-1 gap-1">
+          {/* LIENZO INTERACTIVO LEAFLET (OCUPA 8 DE 12 COLS EN DESKTOP, 100% EN MÓVIL) */}
+          <div className="xl:col-span-8 relative border-b xl:border-b-0 xl:border-r border-slate-200 flex flex-col overflow-hidden">
+            {/* BARRA SUPERIOR FLOTANTE DE MODO ETIQUETAS + VOLVER A COLOMBIA */}
+            <div className="absolute top-3 right-3 z-[400] flex flex-wrap items-center justify-end gap-1.5 max-w-[65%]">
+              {focusedCityObj && (
                 <button
                   type="button"
-                  onClick={() => handleZoom(0.75)}
-                  title="Acercar mapa"
-                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-900 cursor-pointer"
+                  onClick={handleBackToColombia}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-extrabold shadow-md cursor-pointer"
                 >
-                  <ZoomIn className="w-4 h-4" />
+                  <ArrowLeft className="w-3.5 h-3.5 text-teal-300" />
+                  <span>Ver toda Colombia</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleZoom(1.32)}
-                  title="Alejar mapa"
-                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-900 cursor-pointer"
-                >
-                  <ZoomOut className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetView}
-                  title="Centrar toda Colombia"
-                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-slate-100 text-xs font-extrabold text-slate-800 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Centrar</span>
-                </button>
-              </div>
+              )}
 
-              <div className="inline-flex items-center bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-sm p-1 gap-1 text-[11px] font-extrabold">
+              <div className="inline-flex items-center bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-md p-1 gap-0.5 text-[10px] sm:text-[11px] font-extrabold">
                 <button
                   type="button"
                   onClick={() => setLabelMode('smart')}
+                  title="Oculta automáticamente etiquetas que se puedan encimar"
                   className={`px-2 py-1 rounded-lg cursor-pointer ${
                     labelMode === 'smart'
                       ? 'bg-slate-900 text-white'
                       : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  Top ciudades
+                  Sin cruce
                 </button>
                 <button
                   type="button"
@@ -590,215 +525,94 @@ export default function RegionesTab() {
                       : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  Solo puntos
+                  Puntos
                 </button>
               </div>
             </div>
 
-            {/* LEYENDA FLOTANTE DEL INDICADOR ACTIVO */}
-            <div className="absolute bottom-3 left-3 z-10 bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-sm px-3 py-2 text-[11px] space-y-1 max-w-xs">
-              <div className="font-extrabold text-slate-950 uppercase flex items-center gap-1.5">
-                <TrendingUp className="w-3.5 h-3.5 text-[#0D9488]" />
-                <span>{activeIndicatorMeta.label}</span>
+            {/* BANNER INFORMATIVO EN MODO TIENDAS POR CIUDAD */}
+            {focusedCityObj && (
+              <div className="absolute top-14 left-3 z-[400] bg-slate-900/90 text-white px-3 py-1.5 rounded-xl shadow-md text-[11px] font-bold flex items-center gap-1.5 max-w-[85%]">
+                <Navigation className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                <span className="truncate">
+                  {focusedCityObj.name}: {focusedCityObj.storesCount} tiendas ubicadas por centro comercial/sector
+                </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5 text-[10px] font-bold text-slate-700">
+            )}
+
+            {/* LEYENDA COMPACTA */}
+            <div className="absolute bottom-3 left-3 z-[400] bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-md px-2.5 py-1.5 text-[10px] space-y-1 max-w-[260px]">
+              <div className="font-extrabold text-slate-950 uppercase flex items-center gap-1">
+                <TrendingUp className="w-3 h-3 text-[#0D9488]" />
+                <span className="truncate">{activeIndicatorMeta.label}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-bold text-slate-700">
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#059669]" />
-                  En meta / Positivo
+                  <span className="w-2 h-2 rounded-full bg-[#059669]" />
+                  Meta/Pos.
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#D97706]" />
+                  <span className="w-2 h-2 rounded-full bg-[#D97706]" />
                   Cerca
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#E11D48]" />
-                  Alerta / Negativo
+                  <span className="w-2 h-2 rounded-full bg-[#E11D48]" />
+                  Alerta
                 </span>
                 {mapIndicator === 'varSalesYoY' && (
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#0284C7]" />
-                    Tienda Nueva
+                    <span className="w-2 h-2 rounded-full bg-[#0284C7]" />
+                    Nueva
                   </span>
                 )}
               </div>
-              <div className="text-[10px] text-slate-500">
-                Arrastra el mapa o haz zoom para ver ciudades cercanas sin cruce.
-              </div>
             </div>
 
-            {/* TARJETA E-COMMERCE / CANALES ESPECIALES SI APLICA */}
-            {virtualCity && (
+            {/* TARJETA CANALES DIGITALES SI ESTÁN EN FILTRO */}
+            {virtualCity && !focusedCityObj && (
               <button
                 type="button"
                 onClick={() => setSelectedCityId(virtualCity.id)}
-                className={`absolute top-3 right-3 z-10 text-left px-3 py-2 rounded-xl border shadow-sm transition-all cursor-pointer ${
+                className={`absolute bottom-3 right-3 z-[400] text-left px-2.5 py-1.5 rounded-xl border shadow-md transition-all cursor-pointer ${
                   activeCity?.id === virtualCity.id
-                    ? 'bg-slate-900 text-white border-teal-400 ring-2 ring-teal-300'
+                    ? 'bg-slate-900 text-white border-teal-400'
                     : 'bg-white/95 text-slate-950 border-slate-200 hover:border-teal-400'
                 }`}
               >
-                <div className="text-[10px] font-extrabold uppercase opacity-75">
-                  Canales Digitales ({virtualCity.storesCount})
+                <div className="text-[9px] font-extrabold uppercase opacity-75">
+                  Digitales ({virtualCity.storesCount})
                 </div>
-                <div className="text-xs font-black mt-0.5">
+                <div className="text-xs font-black">
                   {formatMetricBadge(virtualCity, mapIndicator)}
                 </div>
               </button>
             )}
 
-            {/* SVG VECTORIAL DE COLOMBIA (33 DEPARTAMENTOS + MARCADORES DE CIUDADES) */}
-            <svg
-              ref={svgRef}
-              viewBox={viewBox.join(' ')}
-              preserveAspectRatio="xMidYMid meet"
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerLeave={handlePointerUp}
-              onWheel={handleWheel}
-              className="w-full h-full flex-1 cursor-grab active:cursor-grabbing touch-none"
-              style={{ minHeight: isFullscreen ? '65vh' : '74vh' }}
-              role="img"
-              aria-label="Mapa interactivo de Colombia por departamentos y ciudades"
-            >
-              {/* CAPA 1: DEPARTAMENTOS DE COLOMBIA */}
-              <g>
-                {colombiaMap.locations.map((loc) => {
-                  const deptInfo = DEPARTMENT_INFO[loc.id] || {
-                    name: loc.name,
-                    region: 'CENTRO_BOGOTA',
-                  };
-                  const deptMetric = regionalData.departments[loc.id];
-                  const isRegionActive =
-                    regionFilter === 'ALL' || deptInfo.region === regionFilter;
-                  const fill = getDepartmentFill(
-                    deptMetric,
-                    deptInfo.region,
-                    isRegionActive,
-                    mapIndicator,
-                    config
-                  );
-                  return (
-                    <path
-                      key={loc.id}
-                      d={loc.path}
-                      fill={fill}
-                      stroke={isRegionActive ? '#475569' : '#CBD5E1'}
-                      strokeWidth={Math.max(0.35, 0.9 / Math.sqrt(zoomScale))}
-                      className="transition-colors duration-200 hover:brightness-95"
-                      onClick={() => {
-                        if (deptMetric?.stores?.length) {
-                          const topCity = physicalCities.find(
-                            (c) => c.departmentId === loc.id
-                          );
-                          if (topCity) handleFocusCity(topCity);
-                        } else if (isRegionActive && regionFilter === 'ALL') {
-                          handleSelectRegion(deptInfo.region);
-                        }
-                      }}
-                    >
-                      <title>
-                        {deptInfo.name} ({REGION_BY_ID[deptInfo.region]?.shortName})
-                        {deptMetric
-                          ? ` · ${deptMetric.storesCount} tiendas · Venta: ${fmtMillions(
-                              deptMetric.sales,
-                              1
-                            )} · Cump: ${fmtPct(deptMetric.compliance, 1)}`
-                          : ' · Sin tiendas en filtro actual'}
-                      </title>
-                    </path>
-                  );
-                })}
-              </g>
-
-              {/* CAPA 2: PUNTOS DE CIUDADES (ESCALADOS POR ZOOM PARA CERO DISTORSIÓN) */}
-              <g>
-                {physicalCities.map((city) => {
-                  const isSelected = activeCity?.id === city.id;
-                  const isHovered = hoveredCityId === city.id;
-                  const ratio = Math.sqrt((city.sales || city.ppto || 0) / maxCitySales);
-                  const baseRadius = 3.8 + ratio * 7.5;
-                  const r = (baseRadius / Math.pow(zoomScale, 0.55)) * (isSelected ? 1.25 : 1);
-                  const color = getMarkerColor(city, mapIndicator, config);
-                  const showLabel = visibleLabelIds.has(city.id) || isSelected || isHovered;
-                  const fontSize = Math.max(4.5, 9.5 / Math.pow(zoomScale, 0.65));
-                  const valFontSize = Math.max(4, 8.2 / Math.pow(zoomScale, 0.65));
-
-                  return (
-                    <g
-                      key={city.id}
-                      data-city-marker="1"
-                      transform={`translate(${city.x}, ${city.y})`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedCityId(city.id);
-                      }}
-                      onMouseEnter={() => setHoveredCityId(city.id)}
-                      onMouseLeave={() => setHoveredCityId(null)}
-                      className="cursor-pointer"
-                    >
-                      {isSelected && (
-                        <circle
-                          r={r * 1.85}
-                          fill={color}
-                          fillOpacity={0.22}
-                          stroke={color}
-                          strokeWidth={1.1 / Math.sqrt(zoomScale)}
-                        />
-                      )}
-                      <circle
-                        r={r}
-                        fill={color}
-                        fillOpacity={isSelected || isHovered ? 0.98 : 0.86}
-                        stroke="#FFFFFF"
-                        strokeWidth={Math.max(0.6, 1.4 / Math.sqrt(zoomScale))}
-                      />
-                      {showLabel && (
-                        <g
-                          transform={`translate(0, ${-(r + 2.5 / Math.sqrt(zoomScale))})`}
-                          className="pointer-events-none"
-                        >
-                          <text
-                            textAnchor="middle"
-                            y={-valFontSize * 1.1}
-                            fontSize={fontSize}
-                            fontWeight={800}
-                            fill="#0F172A"
-                            stroke="#FFFFFF"
-                            strokeWidth={fontSize * 0.34}
-                            paintOrder="stroke"
-                          >
-                            {city.name}
-                          </text>
-                          <text
-                            textAnchor="middle"
-                            y={0}
-                            fontSize={valFontSize}
-                            fontWeight={900}
-                            fill={color}
-                            stroke="#FFFFFF"
-                            strokeWidth={valFontSize * 0.36}
-                            paintOrder="stroke"
-                          >
-                            {formatMetricBadge(city, mapIndicator)}
-                          </text>
-                        </g>
-                      )}
-                      <title>
-                        {city.name} ({city.departmentName}) · {city.storesCount} tienda(s) ·{' '}
-                        {activeIndicatorMeta.short}: {formatMetricBadge(city, mapIndicator)}
-                      </title>
-                    </g>
-                  );
-                })}
-              </g>
-            </svg>
+            <ColombiaInteractiveMap
+              mode={mapMode}
+              cities={physicalCities}
+              stores={focusedCityObj?.stores || []}
+              regionFilter={regionFilter}
+              selectedCityId={activeCity?.id || null}
+              selectedStoreId={selectedStoreId}
+              mapIndicator={mapIndicator}
+              config={config}
+              isFullscreen={isFullscreen}
+              labelMode={labelMode}
+              formatCityValue={formatMetricBadge}
+              formatStoreValue={formatMetricBadge}
+              getCityColor={getMarkerColor}
+              getStoreColor={getMarkerColor}
+              onSelectCity={handleMarkerClickCity}
+              onSelectStore={handleMarkerClickStore}
+              focusTrigger={focusTrigger}
+            />
           </div>
 
-          {/* PANEL LATERAL DE DETALLE DE CIUDAD SELECCIONADA Y SUS TIENDAS */}
-          <div className="xl:col-span-4 bg-white flex flex-col max-h-[84vh] overflow-y-auto">
+          {/* PANEL LATERAL DE DETALLE DE CIUDAD Y TIENDAS */}
+          <div className="xl:col-span-4 bg-white flex flex-col max-h-[82vh] overflow-y-auto">
             {activeCity ? (
-              <div className="p-4 space-y-4">
+              <div className="p-4 space-y-3.5">
                 <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200">
                   <div>
                     <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-teal-700">
@@ -822,18 +636,71 @@ export default function RegionesTab() {
                       )}
                     </div>
                   </div>
-                  {!activeCity.isVirtual && (
+                  {!activeCity.isVirtual && cityFilter !== activeCity.id && (
                     <button
                       type="button"
-                      onClick={() => handleFocusCity(activeCity)}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-900 text-[11px] font-extrabold cursor-pointer shrink-0"
+                      onClick={() => handleSelectCityFilter(activeCity.id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#0D9488] hover:bg-teal-700 text-white text-[11px] font-extrabold cursor-pointer shrink-0"
                     >
-                      Enfocar
+                      Ver en mapa
                     </button>
                   )}
                 </div>
 
-                {/* KPI PRINCIPAL RESALTADO */}
+                {/* SI TOCÓ UNA TIENDA ESPECÍFICA EN EL MAPA, DESTACARLA ARRIBA */}
+                {activeStore && (
+                  <div className="p-3 rounded-xl bg-teal-50 border-2 border-teal-400 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-extrabold uppercase text-teal-800">
+                          Tienda seleccionada · {activeStore.zoneLabel}
+                        </div>
+                        <div className="text-sm font-black text-slate-950">
+                          {activeStore.name}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStoreId(null)}
+                        className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                      <div className="bg-white rounded-lg p-1.5 border border-teal-200">
+                        <div className="text-[9px] text-slate-500 font-bold uppercase">Venta</div>
+                        <div className="font-black text-slate-950">{fmtMillions(activeStore.sales, 1)}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-teal-200">
+                        <div className="text-[9px] text-slate-500 font-bold uppercase">% Cump.</div>
+                        <div className="font-black text-slate-950">{fmtPct(activeStore.compliance, 1)}</div>
+                      </div>
+                      <div className="bg-white rounded-lg p-1.5 border border-teal-200">
+                        <div className="text-[9px] text-slate-500 font-bold uppercase">Crec. LY</div>
+                        <div className="font-black text-slate-950">
+                          {activeStore.salesLY > 0
+                            ? fmtPct(activeStore.varSalesYoY, 1, true)
+                            : activeStore.isNewStore
+                            ? 'Nueva'
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStoreFilter(activeStore.id);
+                        setActiveTab('dashboard');
+                      }}
+                      className="w-full py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      Abrir Dashboard de esta tienda
+                    </button>
+                  </div>
+                )}
+
+                {/* KPI PRINCIPAL RESALTADO DE LA CIUDAD */}
                 <div className="p-3.5 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-2">
                   <div>
                     <div className="text-[10px] font-extrabold uppercase text-teal-300">
@@ -935,67 +802,83 @@ export default function RegionesTab() {
                   </div>
                 </div>
 
-                {/* TIENDAS DE ESTA CIUDAD */}
+                {/* LISTA DE TIENDAS DE ESTA CIUDAD CON UBICACIÓN */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs font-extrabold uppercase text-slate-800">
                     <span className="inline-flex items-center gap-1.5">
                       <Store className="w-3.5 h-3.5 text-[#0D9488]" />
                       Tiendas en {activeCity.name} ({activeCity.stores.length})
                     </span>
-                    <span className="text-[10px] text-slate-500 font-semibold normal-case">
-                      Clic para abrir detalle
-                    </span>
+                    {!activeCity.isVirtual && cityFilter !== activeCity.id && activeCity.storesCount > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectCityFilter(activeCity.id)}
+                        className="text-[11px] font-extrabold text-[#0D9488] hover:underline normal-case cursor-pointer"
+                      >
+                        Ubicar todas en el mapa →
+                      </button>
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     {[...activeCity.stores]
                       .sort((a, b) => b.sales - a.sales)
-                      .map((st) => (
-                        <button
-                          key={st.id}
-                          type="button"
-                          onClick={() => {
-                            setStoreFilter(st.id);
-                            setActiveTab('dashboard');
-                          }}
-                          className="w-full text-left p-2.5 rounded-xl border border-slate-200 hover:border-teal-400 hover:bg-teal-50/40 transition-colors cursor-pointer"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="text-xs font-extrabold text-slate-950 truncate">
-                              {st.name}
+                      .map((st) => {
+                        const isPicked = selectedStoreId === st.id;
+                        return (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => {
+                              if (cityFilter === activeCity.id) {
+                                setSelectedStoreId(st.id);
+                              } else {
+                                setStoreFilter(st.id);
+                                setActiveTab('dashboard');
+                              }
+                            }}
+                            className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                              isPicked
+                                ? 'border-teal-500 bg-teal-50/70'
+                                : 'border-slate-200 hover:border-teal-400 hover:bg-teal-50/40'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-xs font-extrabold text-slate-950 truncate">
+                                {st.name}
+                              </div>
+                              <span
+                                className={`text-xs font-black shrink-0 ${
+                                  st.compliance >= 100
+                                    ? 'text-[#059669]'
+                                    : st.compliance >= 92
+                                    ? 'text-amber-700'
+                                    : 'text-[#E11D48]'
+                                }`}
+                              >
+                                {fmtPct(st.compliance, 1)}
+                              </span>
                             </div>
-                            <span
-                              className={`text-xs font-black shrink-0 ${
-                                st.compliance >= 100
-                                  ? 'text-[#059669]'
-                                  : st.compliance >= 92
-                                  ? 'text-amber-700'
-                                  : 'text-[#E11D48]'
-                              }`}
-                            >
-                              {fmtPct(st.compliance, 1)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600 mt-1">
-                            <span>
-                              Venta <strong>{fmtMillions(st.sales, 1)}</strong> ·{' '}
-                              {st.leaderShort}
-                            </span>
-                            <span>
-                              {st.salesLY > 0 ? (
-                                <strong className={getSignedTextColor(st.varSalesYoY)}>
-                                  LY {fmtPct(st.varSalesYoY, 1, true)}
-                                </strong>
-                              ) : st.isNewStore ? (
-                                <span className="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-900 font-extrabold text-[10px]">
-                                  Tienda Nueva
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">Sin base LY</span>
-                              )}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600 mt-1">
+                              <span className="truncate">
+                                {st.zoneLabel} · <strong>{fmtMillions(st.sales, 1)}</strong>
+                              </span>
+                              <span>
+                                {st.salesLY > 0 ? (
+                                  <strong className={getSignedTextColor(st.varSalesYoY)}>
+                                    LY {fmtPct(st.varSalesYoY, 1, true)}
+                                  </strong>
+                                ) : st.isNewStore ? (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-900 font-extrabold text-[10px]">
+                                    Tienda Nueva
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">Sin base LY</span>
+                                )}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
                   </div>
                 </div>
               </div>
@@ -1010,11 +893,9 @@ export default function RegionesTab() {
 
       {/* TARJETAS RESUMEN POR REGIÓN DE COLOMBIA */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs sm:text-sm font-extrabold uppercase text-slate-950 tracking-wider">
-            Consolidado por Región de Colombia (clic en una región para enfocar en el mapa)
-          </h3>
-        </div>
+        <h3 className="text-xs sm:text-sm font-extrabold uppercase text-slate-950 tracking-wider">
+          Consolidado por Región de Colombia (clic para enfocar en el mapa)
+        </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {regionalData.regions.map((reg) => {
             const isSelected = regionFilter === reg.id;
@@ -1022,9 +903,7 @@ export default function RegionesTab() {
               <button
                 key={reg.id}
                 type="button"
-                onClick={() =>
-                  handleSelectRegion(isSelected ? 'ALL' : reg.id)
-                }
+                onClick={() => handleSelectRegion(isSelected ? 'ALL' : reg.id)}
                 className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
                   isSelected
                     ? 'bg-slate-900 text-white border-teal-400 shadow-md ring-2 ring-teal-300/50'
@@ -1053,9 +932,7 @@ export default function RegionesTab() {
                 </div>
 
                 <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                  <div className="text-lg font-black">
-                    {fmtMillions(reg.sales, 1)}
-                  </div>
+                  <div className="text-lg font-black">{fmtMillions(reg.sales, 1)}</div>
                   <div
                     className={`text-xs font-extrabold ${
                       isSelected
@@ -1101,14 +978,14 @@ export default function RegionesTab() {
         </div>
       </div>
 
-      {/* TABLA RANKING DE CIUDADES (ORDENABLE POR CUALQUIER INDICADOR) */}
+      {/* TABLA RANKING DE CIUDADES */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs sm:text-sm font-extrabold uppercase tracking-wider">
-            Ranking Nacional de Ciudades ({filteredCities.length} ciudades · Crec. LY sobre comparables)
+            Ranking Nacional de Ciudades ({filteredCities.length} ciudades · Crec. LY comparables)
           </div>
           <span className="text-[11px] text-slate-300">
-            Clic en cualquier columna para ordenar · Clic en el ojo para hacer zoom en el mapa
+            Clic en una ciudad para ver sus tiendas ubicadas en el mapa
           </span>
         </div>
 
@@ -1136,11 +1013,12 @@ export default function RegionesTab() {
               {citiesTableSort.sortedRows.map((c, idx) => (
                 <tr
                   key={c.id}
-                  onClick={() => handleFocusCity(c)}
+                  onClick={() => {
+                    if (!c.isVirtual) handleSelectCityFilter(c.id);
+                    else setSelectedCityId(c.id);
+                  }}
                   className={`cursor-pointer transition-colors ${
-                    activeCity?.id === c.id
-                      ? 'bg-teal-50/80'
-                      : 'hover:bg-slate-50'
+                    activeCity?.id === c.id ? 'bg-teal-50/80' : 'hover:bg-slate-50'
                   }`}
                 >
                   <td className="py-2 px-2.5 text-center font-bold text-slate-500">
@@ -1221,10 +1099,11 @@ export default function RegionesTab() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleFocusCity(c);
+                        if (!c.isVirtual) handleSelectCityFilter(c.id);
+                        else setSelectedCityId(c.id);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      title={`Ver ${c.name} en el mapa`}
+                      title={`Ver tiendas de ${c.name} en el mapa`}
                       className="p-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-[#0D9488] cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />

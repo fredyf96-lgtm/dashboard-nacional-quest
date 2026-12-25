@@ -1,1 +1,10 @@
 @import "tailwindcss";
+
+.quest-map-divicon {
+  background: transparent !important;
+  border: none !important;
+}
+
+.leaflet-tile-pane {
+  filter: saturate(0.82) brightness(1.03) contrast(0.97);
+}

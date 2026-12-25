@@ -2312,19 +2312,19 @@ export default function App() {
                 </span>
                 <span className="sm:hidden">
                   {syncStatus === 'synced'
-                    ? 'Nube OK'
+                    ? 'OK'
                     : syncStatus === 'saving'
-                    ? 'Guard.'
+                    ? '...'
                     : syncStatus === 'connecting'
-                    ? 'Conect.'
-                    : 'Error'}
+                    ? '...'
+                    : 'Err'}
                 </span>
-                <RefreshCw className="w-3 h-3 opacity-70" />
+                <RefreshCw className="hidden sm:inline w-3 h-3 opacity-70" />
               </button>
             </div>
 
             {/* DERECHA: CANDADO PIN + CARGUE EXCEL + LIMPIAR + CARPETA */}
-            <div className="flex items-center gap-1.5 relative">
+            <div className="flex items-center gap-1 sm:gap-1.5 relative shrink-0">
               <button
                 type="button"
                 onClick={() => {
