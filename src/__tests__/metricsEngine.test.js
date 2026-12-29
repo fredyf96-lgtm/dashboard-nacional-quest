@@ -392,5 +392,15 @@ describe('Motor de cálculos financieros (metricsEngine)', () => {
     expect(bigMsg).toContain('FELICITACIONES Y FOCO POR KPI (TOP 3)');
     expect(bigMsg).toContain('_(+4 más)_');
     expect(bigMsg).not.toContain('ESTADO POR TIENDA');
+
+    // Verificar variaciones diarias para la tabla Seguimiento Día a Día (excluye tienda nueva Q003)
+    const day1 = analytics.daily[0];
+    expect(day1.comparableSales).toBe(20000000);
+    expect(day1.salesLY).toBe(19600000);
+    expect(day1.varSalesYoY).toBeCloseTo(((20000000 - 19600000) / 19600000) * 100, 1);
+    expect(day1.varAPFYoY).not.toBeNull();
+    expect(day1.varPPFYoY).not.toBeNull();
+    expect(day1.varConvVsMetaPP).not.toBeNull();
+    expect(bigAnalytics.daily[0].varConvPP).not.toBeNull();
   });
 });

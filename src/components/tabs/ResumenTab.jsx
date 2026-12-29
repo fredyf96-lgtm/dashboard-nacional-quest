@@ -3,6 +3,7 @@ import { Send, Copy, Check } from 'lucide-react';
 import {
   CLOSED_STORES_LEADER,
   fmtCOP,
+  fmtMillions,
   fmtPct,
   fmtDec,
   fmtInt,
@@ -10,11 +11,18 @@ import {
 import {
   getSignedTextColor,
 } from '../../utils/chartHelpers';
+import { useSortableRows } from '../../hooks/useSortableRows';
 import SortTh from '../../components/common/SortTh';
 import ScopeFilterBar from '../../components/layout/ScopeFilterBar';
 import ActivationComparisonCard from '../common/ActivationComparisonCard';
 import ExportImageButton from '../common/ExportImageButton';
 import { useDashboard } from '../../context/DashboardContext';
+
+function formatSignedPP(val) {
+  const n = Number(val) || 0;
+  const sign = n > 0 ? '+' : '';
+  return `${sign}${fmtDec(n, 1)} pp`;
+}
 
 export default function ResumenTab() {
   const {
@@ -41,6 +49,12 @@ export default function ResumenTab() {
     config,
     setLeaderFilter,
   } = useDashboard();
+
+  const dailyTrackingSort = useSortableRows(analytics.daily, 'day', 'asc');
+  const prevYear = (Number(config?.year) || 2026) - 1;
+  const targetConvPct = Number(config?.targetConversion) || 20;
+  const targetAPF = Number(config?.targetAPF) || 2.1;
+  const targetPPF = Number(config?.targetPPF) || 185000;
 
   return (
     <>
@@ -242,6 +256,335 @@ export default function ResumenTab() {
                 </div>
               </div>
             )}
+
+            {/* SEGUIMIENTO DÍA A DÍA: VENTA, PPTO, CUMPLIMIENTO Y KPIs CON VARIACIONES */}
+            <div
+              data-export-card="1"
+              className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+            >
+              <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  SEGUIMIENTO DÍA A DÍA · VENTA, CUMPLIMIENTO Y KPIs ({dailyTrackingSort.sortedRows.length} DÍAS · {dateRangeLabel})
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">
+                    Variaciones vs {prevYear} (o vs meta si no hay base) · Clic para ordenar
+                  </span>
+                  <ExportImageButton
+                    filename={`seguimiento-diario-${activeScopeLabel}`}
+                    variant="dark"
+                  />
+                </div>
+              </div>
+              <div className="overflow-x-auto max-h-[540px]">
+                <table className="w-full text-xs border-collapse">
+                  <thead className="sticky top-0 z-10 bg-slate-100 text-slate-950 font-extrabold uppercase border-b border-slate-300">
+                    <tr>
+                      <SortTh label="Fecha" sortKey="day" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} align="center" />
+                      <SortTh label="Día semana" sortKey="dayType" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} align="center" />
+                      <SortTh label="Evento / Act." sortKey="event" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} align="left" />
+                      <SortTh label="Ppto ($)" sortKey="ppto" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} />
+                      <SortTh label="Venta ($)" sortKey="sales" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} />
+                      <SortTh label="% Cumpl." sortKey="complianceDay" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} />
+                      <SortTh label="Deuda / Colchón" sortKey="debtDay" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} />
+                      <SortTh label={`Var. Venta ${prevYear}`} sortKey="varSalesYoY" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} />
+                      <SortTh label="Conv. %" sortKey="conversion" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} />
+                      <SortTh label="APF" sortKey="apf" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} />
+                      <SortTh label="PPF ($)" sortKey="ppf" sortCfg={dailyTrackingSort.sortCfg} onSort={dailyTrackingSort.toggleSort} />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {dailyTrackingSort.sortedRows.map((d) => {
+                      const compColor =
+                        d.ppto <= 0
+                          ? 'text-slate-500'
+                          : d.complianceDay >= 100
+                          ? 'text-[#059669]'
+                          : d.complianceDay >= 92
+                          ? 'text-amber-700'
+                          : 'text-[#E11D48]';
+
+                      const convDelta =
+                        d.varConvPP !== null ? d.varConvPP : d.varConvVsMetaPP;
+                      const convDeltaTag = d.varConvPP !== null ? 'LY' : 'meta';
+
+                      const apfDelta =
+                        d.varAPFYoY !== null ? d.varAPFYoY : d.varAPFVsMetaPct;
+                      const apfDeltaTag = d.varAPFYoY !== null ? 'LY' : 'meta';
+
+                      const ppfDelta =
+                        d.varPPFYoY !== null ? d.varPPFYoY : d.varPPFVsMetaPct;
+                      const ppfDeltaTag = d.varPPFYoY !== null ? 'LY' : 'meta';
+
+                      return (
+                        <tr
+                          key={d.day}
+                          className={`hover:bg-slate-50 ${
+                            d.isHoliday ? 'bg-amber-50/35' : ''
+                          }`}
+                        >
+                          <td className="py-2 px-3 text-center font-bold text-slate-950 whitespace-nowrap">
+                            {d.dateStr}
+                          </td>
+                          <td
+                            className={`py-2 px-2 text-center whitespace-nowrap ${
+                              d.isHoliday
+                                ? 'font-extrabold text-amber-900'
+                                : 'text-slate-800'
+                            }`}
+                          >
+                            {d.dayType}
+                          </td>
+                          <td className="py-2 px-2 text-slate-950 whitespace-nowrap">
+                            {d.hasActivation && (
+                              <span className="mr-1 px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-extrabold">
+                                ACT
+                              </span>
+                            )}
+                            {d.event}
+                          </td>
+                          <td className="py-2 px-2.5 text-right text-slate-800 whitespace-nowrap">
+                            {fmtCOP(d.ppto)}
+                          </td>
+                          <td
+                            className={`py-2 px-2.5 text-right font-extrabold whitespace-nowrap ${
+                              d.sales < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                            }`}
+                          >
+                            {fmtCOP(d.sales)}
+                          </td>
+                          <td
+                            className={`py-2 px-2.5 text-right font-extrabold whitespace-nowrap ${compColor}`}
+                          >
+                            {d.ppto > 0 ? fmtPct(d.complianceDay, 1) : '—'}
+                          </td>
+                          <td
+                            className={`py-2 px-2.5 text-right font-bold whitespace-nowrap ${
+                              d.ppto > 0 || d.sales !== 0
+                                ? getSignedTextColor(d.debtDay)
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            {d.ppto > 0 || d.sales !== 0 ? fmtCOP(d.debtDay) : '—'}
+                          </td>
+                          <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                            {d.varSalesYoY !== null ? (
+                              <div className="leading-tight">
+                                <div
+                                  className={`font-extrabold ${getSignedTextColor(
+                                    d.varSalesYoY
+                                  )}`}
+                                >
+                                  {fmtPct(d.varSalesYoY, 1, true)}
+                                </div>
+                                <div className="text-[10px] font-semibold text-slate-500">
+                                  LY {fmtMillions(d.salesLY, 1)}
+                                </div>
+                              </div>
+                            ) : d.sales !== 0 && analytics.isSingleNewStore ? (
+                              <span className="inline-block px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[10px] font-extrabold">
+                                Nueva
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                            {d.sensorTraffic > 0 ? (
+                              <div className="leading-tight">
+                                <div className="font-bold text-slate-950">
+                                  {fmtPct(d.conversion, 1)}
+                                </div>
+                                {convDelta !== null && (
+                                  <div
+                                    className={`text-[10px] font-bold ${getSignedTextColor(
+                                      convDelta
+                                    )}`}
+                                  >
+                                    {formatSignedPP(convDelta)} {convDeltaTag}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">N/A</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                            {d.tickets > 0 ? (
+                              <div className="leading-tight">
+                                <div className="font-bold text-slate-950">
+                                  {fmtDec(d.apf, 2)}
+                                </div>
+                                {apfDelta !== null && (
+                                  <div
+                                    className={`text-[10px] font-bold ${getSignedTextColor(
+                                      apfDelta
+                                    )}`}
+                                  >
+                                    {fmtPct(apfDelta, 1, true)} {apfDeltaTag}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                            {d.tickets > 0 ? (
+                              <div className="leading-tight">
+                                <div className="font-bold text-slate-950">
+                                  {fmtCOP(d.ppf)}
+                                </div>
+                                {ppfDelta !== null && (
+                                  <div
+                                    className={`text-[10px] font-bold ${getSignedTextColor(
+                                      ppfDelta
+                                    )}`}
+                                  >
+                                    {fmtPct(ppfDelta, 1, true)} {ppfDeltaTag}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="sticky bottom-0 z-10 bg-[#0F172A] text-white font-extrabold border-t-2 border-slate-300">
+                    <tr>
+                      <td colSpan={3} className="py-2.5 px-3 text-left uppercase tracking-wide whitespace-nowrap">
+                        TOTAL / ACUMULADO ({dailyTrackingSort.sortedRows.length} DÍAS)
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right whitespace-nowrap text-slate-200">
+                        {fmtCOP(analytics.cumPptoCutoff)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right whitespace-nowrap text-white">
+                        {fmtCOP(analytics.cumSalesCutoff)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-2.5 text-right whitespace-nowrap ${
+                          analytics.cumCompliance >= 100
+                            ? 'text-emerald-300'
+                            : analytics.cumCompliance >= 92
+                            ? 'text-amber-300'
+                            : 'text-rose-300'
+                        }`}
+                      >
+                        {fmtPct(analytics.cumCompliance, 1)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-2.5 text-right whitespace-nowrap ${
+                          analytics.cumDebt >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {fmtCOP(analytics.cumDebt)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                        {analytics.isSingleNewStore ? (
+                          <span className="text-sky-300 text-[10px]">Tienda Nueva</span>
+                        ) : analytics.lySalesCutoff > 0 ? (
+                          <div className="leading-tight">
+                            <div
+                              className={
+                                analytics.varSalesYoY >= 0
+                                  ? 'text-emerald-300'
+                                  : 'text-rose-300'
+                              }
+                            >
+                              {fmtPct(analytics.varSalesYoY, 1, true)}
+                            </div>
+                            <div className="text-[10px] font-semibold text-slate-300">
+                              LY {fmtMillions(analytics.lySalesCutoff, 1)}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                        {analytics.hasTrafficScope && analytics.cumConversion > 0 ? (
+                          <div className="leading-tight">
+                            <div>{fmtPct(analytics.cumConversion, 1)}</div>
+                            <div
+                              className={`text-[10px] font-bold ${
+                                (analytics.lyConvCutoff > 0
+                                  ? analytics.varConvPP
+                                  : analytics.cumConversion - targetConvPct) >= 0
+                                  ? 'text-emerald-300'
+                                  : 'text-rose-300'
+                              }`}
+                            >
+                              {analytics.lyConvCutoff > 0
+                                ? `${formatSignedPP(analytics.varConvPP)} LY`
+                                : `${formatSignedPP(
+                                    analytics.cumConversion - targetConvPct
+                                  )} meta`}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">N/A</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                        {analytics.cumTicketsCutoff > 0 ? (
+                          <div className="leading-tight">
+                            <div>{fmtDec(analytics.cumAPF, 2)}</div>
+                            <div
+                              className={`text-[10px] font-bold ${
+                                (analytics.lyAPFCutoff > 0
+                                  ? analytics.varAPFYoY
+                                  : ((analytics.cumAPF - targetAPF) / targetAPF) * 100) >= 0
+                                  ? 'text-emerald-300'
+                                  : 'text-rose-300'
+                              }`}
+                            >
+                              {analytics.lyAPFCutoff > 0
+                                ? `${fmtPct(analytics.varAPFYoY, 1, true)} LY`
+                                : `${fmtPct(
+                                    ((analytics.cumAPF - targetAPF) / targetAPF) * 100,
+                                    1,
+                                    true
+                                  )} meta`}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                        {analytics.cumTicketsCutoff > 0 ? (
+                          <div className="leading-tight">
+                            <div>{fmtCOP(analytics.cumPPF)}</div>
+                            <div
+                              className={`text-[10px] font-bold ${
+                                (analytics.lyPPFCutoff > 0
+                                  ? analytics.varPPFYoY
+                                  : ((analytics.cumPPF - targetPPF) / targetPPF) * 100) >= 0
+                                  ? 'text-emerald-300'
+                                  : 'text-rose-300'
+                              }`}
+                            >
+                              {analytics.lyPPFCutoff > 0
+                                ? `${fmtPct(analytics.varPPFYoY, 1, true)} LY`
+                                : `${fmtPct(
+                                    ((analytics.cumPPF - targetPPF) / targetPPF) * 100,
+                                    1,
+                                    true
+                                  )} meta`}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
               <div
