@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   doc,
   collection,
@@ -12,6 +12,7 @@ import { db } from '../firebase';
 import { FIRESTORE_COLLECTION } from '../useCloudSync';
 import {
   isValidQuestEmail,
+  normalizeViewerEmail,
   getOrCreatePresenceSessionId,
   detectDeviceType,
   filterActiveViewers,
@@ -35,10 +36,22 @@ export function useLivePresence({ viewerEmail, activeTab = 'dashboard', enabled 
   const [presenceReady, setPresenceReady] = useState(false);
 
   const isActive = Boolean(enabled && isValidQuestEmail(viewerEmail));
+  const deviceType = useMemo(() => detectDeviceType(), []);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  // Eliminar de inmediato el documento de presencia actual (usado al hacer clic en Salir)
+  const leavePresenceNow = useCallback(async () => {
+    const sessionId = sessionIdRef.current;
+    const presenceDocRef = doc(db, FIRESTORE_COLLECTION, `presence_${sessionId}`);
+    try {
+      await deleteDoc(presenceDocRef);
+    } catch {
+      // Ignorar si no hay conexión
+    }
+  }, []);
 
   // 1. Publicar latido del dispositivo actual y limpiar al salir
   useEffect(() => {
@@ -46,7 +59,6 @@ export function useLivePresence({ viewerEmail, activeTab = 'dashboard', enabled 
 
     const sessionId = sessionIdRef.current;
     const presenceDocRef = doc(db, FIRESTORE_COLLECTION, `presence_${sessionId}`);
-    const deviceType = detectDeviceType();
 
     const sendHeartbeat = async () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -101,7 +113,7 @@ export function useLivePresence({ viewerEmail, activeTab = 'dashboard', enabled 
       document.removeEventListener('visibilitychange', handleVisibility);
       markOffline();
     };
-  }, [isActive, viewerEmail]);
+  }, [isActive, viewerEmail, deviceType]);
 
   // Actualizar pestaña activa inmediatamente cuando el usuario navega
   useEffect(() => {
@@ -114,7 +126,7 @@ export function useLivePresence({ viewerEmail, activeTab = 'dashboard', enabled 
         docType: PRESENCE_DOC_TYPE,
         sessionId,
         email: viewerEmail,
-        deviceType: detectDeviceType(),
+        deviceType,
         activeTab,
         online: true,
         startedAtMs: startedAtRef.current,
@@ -122,11 +134,15 @@ export function useLivePresence({ viewerEmail, activeTab = 'dashboard', enabled 
       },
       { merge: true }
     ).catch(() => {});
-  }, [isActive, viewerEmail, activeTab]);
+  }, [isActive, viewerEmail, deviceType, activeTab]);
 
-  // 2. Escuchar todos los dispositivos activos en tiempo real
+  // 2. Escuchar todos los dispositivos activos en tiempo real y limpiar duplicados antiguos propios
   useEffect(() => {
     if (!isActive) return undefined;
+
+    const mySessionId = sessionIdRef.current;
+    const myNormEmail = normalizeViewerEmail(viewerEmail);
+    const myDevType = String(deviceType || 'PC').toLowerCase();
 
     const q = query(
       collection(db, FIRESTORE_COLLECTION),
@@ -143,7 +159,18 @@ export function useLivePresence({ viewerEmail, activeTab = 'dashboard', enabled 
         snap.forEach((docSnap) => {
           const data = docSnap.data();
           const lastSeen = Number(data?.lastSeenMs) || 0;
-          if (lastSeen && now - lastSeen > PRESENCE_STALE_DELETE_MS && staleCleaned < 5) {
+
+          // Limpiar sesiones viejas huérfanas del mismo correo + mismo tipo de dispositivo
+          const isOldOwnDuplicate =
+            data?.sessionId &&
+            data.sessionId !== mySessionId &&
+            normalizeViewerEmail(data.email) === myNormEmail &&
+            String(data.deviceType || 'PC').toLowerCase() === myDevType;
+
+          if (
+            (isOldOwnDuplicate || (lastSeen && now - lastSeen > PRESENCE_STALE_DELETE_MS)) &&
+            staleCleaned < 8
+          ) {
             staleCleaned += 1;
             deleteDoc(docSnap.ref).catch(() => {});
             return;
@@ -168,23 +195,27 @@ export function useLivePresence({ viewerEmail, activeTab = 'dashboard', enabled 
       unsub();
       clearInterval(tickId);
     };
-  }, [isActive]);
+  }, [isActive, viewerEmail, deviceType]);
 
   const summary = useMemo(() => {
     const filtered = filterActiveViewers(rawDocs, clockTick, PRESENCE_ACTIVE_TTL_MS);
     if (!isActive) {
       return { activeCount: 0, uniqueEmailsCount: 0, viewers: [] };
     }
-    // Garantizar al menos el dispositivo actual en el conteo local inmediato
+    const myNormEmail = normalizeViewerEmail(viewerEmail);
+    const myDevType = String(deviceType || 'PC').toLowerCase();
     const hasSelf = filtered.viewers.some(
-      (v) => v.sessionId === sessionIdRef.current
+      (v) =>
+        v.sessionId === sessionIdRef.current ||
+        (normalizeViewerEmail(v.email) === myNormEmail &&
+          String(v.deviceType || 'PC').toLowerCase() === myDevType)
     );
     if (!hasSelf) {
       const selfEntry = {
         id: `presence_${sessionIdRef.current}`,
         sessionId: sessionIdRef.current,
         email: viewerEmail,
-        deviceType: detectDeviceType(),
+        deviceType,
         activeTab,
         online: true,
         startedAtMs: startedAtRef.current,
@@ -199,11 +230,12 @@ export function useLivePresence({ viewerEmail, activeTab = 'dashboard', enabled 
       };
     }
     return filtered;
-  }, [rawDocs, clockTick, isActive, viewerEmail, activeTab]);
+  }, [rawDocs, clockTick, isActive, viewerEmail, deviceType, activeTab]);
 
   return {
     ...summary,
     currentSessionId: sessionIdRef.current,
     presenceReady,
+    leavePresenceNow,
   };
 }
