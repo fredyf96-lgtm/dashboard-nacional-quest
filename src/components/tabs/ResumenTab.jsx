@@ -1,4 +1,5 @@
 import React from 'react';
+import { Send, Copy, Check } from 'lucide-react';
 import {
   CLOSED_STORES_LEADER,
   fmtCOP,
@@ -27,6 +28,11 @@ export default function ResumenTab() {
     dateRangeLabel,
     activeStoreTitleSuffix,
     activeScopeLabel,
+    buildLeaderWhatsAppMessage,
+    handleSendWhatsApp,
+    handleCopyText,
+    sentWhatsAppIds,
+    copiedKey,
     weeklySort,
     eventSort,
     quincenaSort,
@@ -108,10 +114,17 @@ export default function ResumenTab() {
                         <SortTh label="Conv." sortKey="conversion" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
                         <SortTh label="APF" sortKey="apf" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
                         <SortTh label="PPF" sortKey="ppf" sortCfg={leadersSummarySort.sortCfg} onSort={leadersSummarySort.toggleSort} />
+                        <th data-export-ignore="1" className="py-2.5 px-2.5 text-center whitespace-nowrap">
+                          WhatsApp
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {leadersSummarySort.sortedRows.map((ld) => (
+                      {leadersSummarySort.sortedRows.map((ld) => {
+                        const targetKey = `LEADER:${ld.leader}`;
+                        const isSent = Boolean(sentWhatsAppIds?.[targetKey]);
+                        const leaderPhone = config.leaderPhones?.[ld.leader] || '';
+                        return (
                         <tr
                           key={ld.leader}
                           onClick={() => setLeaderFilter(ld.leader)}
@@ -175,8 +188,55 @@ export default function ResumenTab() {
                           <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">
                             {fmtCOP(ld.ppf)}
                           </td>
+                          <td
+                            data-export-ignore="1"
+                            onClick={(e) => e.stopPropagation()}
+                            className="py-2 px-2.5 text-center whitespace-nowrap"
+                          >
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyText(
+                                    buildLeaderWhatsAppMessage(ld),
+                                    targetKey,
+                                    `Resumen ejecutivo de ${ld.shortName} copiado.`
+                                  )
+                                }
+                                title={`Copiar resumen ejecutivo de ${ld.shortName}`}
+                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                              >
+                                {copiedKey === targetKey ? (
+                                  <Check className="w-3.5 h-3.5 text-[#059669]" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSendWhatsApp(
+                                    targetKey,
+                                    leaderPhone,
+                                    buildLeaderWhatsAppMessage(ld),
+                                    ld.shortName || ld.leader
+                                  )
+                                }
+                                title={`Enviar resumen ejecutivo por WhatsApp a ${ld.shortName}`}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold text-white cursor-pointer ${
+                                  isSent
+                                    ? 'bg-teal-600 hover:bg-teal-700'
+                                    : 'bg-[#059669] hover:bg-emerald-700'
+                                }`}
+                              >
+                                <Send className="w-3 h-3" />
+                                <span>{isSent ? '✓' : 'Enviar'}</span>
+                              </button>
+                            </div>
+                          </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

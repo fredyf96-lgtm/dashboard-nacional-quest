@@ -69,6 +69,7 @@ import { computeDashboardAnalytics } from './engine/metricsEngine';
 import {
   buildExecutiveWhatsAppMessage as generateExecutiveWhatsAppMessage,
   buildStoreWhatsAppMessage as generateStoreWhatsAppMessage,
+  buildLeaderWhatsAppMessage as generateLeaderWhatsAppMessage,
 } from './engine/whatsappReports';
 import {
   useChartReplay,
@@ -738,6 +739,15 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     setHasUnsavedParams(true);
   };
 
+  const handleUpdateLeaderPhone = (leaderName, newPhone) => {
+    if (!isAdminUnlocked) return;
+    setConfig((prev) => ({
+      ...prev,
+      leaderPhones: { ...(prev.leaderPhones || {}), [leaderName]: newPhone },
+    }));
+    setHasUnsavedParams(true);
+  };
+
   const handleCommitStoreCodeRename = (oldId) => {
     if (!isAdminUnlocked) return;
     const draft = codeDrafts[oldId];
@@ -860,6 +870,14 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       cleanPhones[s.id] = s.phone;
     });
 
+    const cleanLeaderPhones = {};
+    if (config.leaderPhones && typeof config.leaderPhones === 'object') {
+      Object.entries(config.leaderPhones).forEach(([ld, ph]) => {
+        const cleanKey = String(ld || '').trim();
+        if (cleanKey) cleanLeaderPhones[cleanKey] = String(ph || '').trim();
+      });
+    }
+
     const nextConfig = {
       ...config,
       managerName: (config.managerName || 'Clara').trim(),
@@ -869,6 +887,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       storeCanals: cleanCanals,
       storeLeaders: cleanLeaders,
       storePhones: cleanPhones,
+      leaderPhones: cleanLeaderPhones,
     };
     delete nextConfig.adminPin;
 
@@ -898,6 +917,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
           storeCanals: cleanCanals,
           storeLeaders: cleanLeaders,
           storePhones: cleanPhones,
+          leaderPhones: cleanLeaderPhones,
         })
       );
     } catch {
@@ -1612,6 +1632,22 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       activeMonthName,
     });
 
+  const buildLeaderWhatsAppMessage = (leaderObj) => {
+    const leaderKey = leaderObj?.leader || '';
+    const leaderStores = analytics.storesList.filter(
+      (st) => st.leader === leaderKey
+    );
+    return generateLeaderWhatsAppMessage(leaderObj, {
+      leaderStores,
+      config,
+      analytics,
+      dateRangeLabel,
+      cutoffDateFormatted,
+      activeMonthName,
+      activationFilterLabel: getActivationFilterLabel(),
+    });
+  };
+
   const handleCopyText = async (text, keyLabel, toastMsg) => {
     let copied = false;
     try {
@@ -1828,6 +1864,17 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       );
     });
   }, [analytics.storesList, whatsappSearch]);
+
+  const whatsappFilteredLeaders = useMemo(() => {
+    const q = whatsappSearch.trim().toLowerCase();
+    return analytics.leadersSummary.filter((ld) => {
+      if (!q) return true;
+      return (
+        ld.leader.toLowerCase().includes(q) ||
+        (ld.shortName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [analytics.leadersSummary, whatsappSearch]);
 
   const semaforoSort = useSortableRows(analytics.levers);
   const weeklySort = useSortableRows(analytics.weeklySummary);
@@ -2047,6 +2094,14 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     [analytics.storesList, sentWhatsAppIds]
   );
 
+  const sentLeadersCount = useMemo(
+    () =>
+      analytics.leadersSummary.filter((ld) =>
+        Boolean(sentWhatsAppIds[`LEADER:${ld.leader}`])
+      ).length,
+    [analytics.leadersSummary, sentWhatsAppIds]
+  );
+
   const dashboardContextValue = {
     isMobile,
     activeCatalogStores,
@@ -2074,6 +2129,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     handleUpdateStoreLeader,
     handleUpdateStoreName,
     handleUpdateStorePhone,
+    handleUpdateLeaderPhone,
     handleCommitStoreCodeRename,
     handleSaveAllParams,
     dailyReportPreview,
@@ -2100,6 +2156,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     activeScopeLabel,
     buildExecutiveWhatsAppMessage,
     buildStoreWhatsAppMessage,
+    buildLeaderWhatsAppMessage,
     handleCopyText,
     handleSendWhatsApp,
     storesSummaryRanked,
@@ -2111,6 +2168,8 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     storeDetailFlatRows,
     paramsFilteredStores,
     whatsappFilteredStores,
+    whatsappFilteredLeaders,
+    sentLeadersCount,
     semaforoSort,
     weeklySort,
     eventSort,

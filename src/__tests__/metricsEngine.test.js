@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { INITIAL_CONFIG, createEmptyStoreRecords } from '../data';
 import { computeDashboardAnalytics } from '../engine/metricsEngine';
-import { buildExecutiveWhatsAppMessage } from '../engine/whatsappReports';
+import {
+  buildExecutiveWhatsAppMessage,
+  buildLeaderWhatsAppMessage,
+} from '../engine/whatsappReports';
 
 describe('Motor de cálculos financieros (metricsEngine)', () => {
   it('calcula cumplimiento, deuda, APF, PPF, conversión y YoY sin NaN', () => {
@@ -240,5 +243,93 @@ describe('Motor de cálculos financieros (metricsEngine)', () => {
     expect(allExceptCamila.storesList).toHaveLength(1);
     expect(allExceptCamila.cumSalesCutoff).toBe(10000000);
     expect(allExceptCamila.leadersSummary).toHaveLength(1);
+  });
+
+  it('genera el resumen ejecutivo de WhatsApp por Jefe de Zona felicitando tiendas que crecen y enfocando las que decrecen', () => {
+    const stores = [
+      { id: 'Q001', canal: 'Q', cia: 1, leader: 'FLOREZ PEÑA FREDY FABIAN', name: 'Q01 - Unicentro', phone: '' },
+      { id: 'Q002', canal: 'Q', cia: 1, leader: 'FLOREZ PEÑA FREDY FABIAN', name: 'Q02 - Plaza', phone: '' },
+      { id: 'Q003', canal: 'Q', cia: 1, leader: 'FLOREZ PEÑA FREDY FABIAN', name: 'Q03 - Nueva Apertura', phone: '' },
+    ];
+    const config = {
+      ...INITIAL_CONFIG,
+      storesList: stores,
+      storeNames: { Q001: 'Q01 - Unicentro', Q002: 'Q02 - Plaza', Q003: 'Q03 - Nueva Apertura' },
+      storeCanals: { Q001: 'Q', Q002: 'Q', Q003: 'Q' },
+      storeLeaders: {
+        Q001: 'FLOREZ PEÑA FREDY FABIAN',
+        Q002: 'FLOREZ PEÑA FREDY FABIAN',
+        Q003: 'FLOREZ PEÑA FREDY FABIAN',
+      },
+      storePhones: {},
+    };
+    const records = createEmptyStoreRecords(2026, 12, stores);
+    // Q001 crece (+25% YoY) y cumple 120%
+    records.stores.Q001[0] = {
+      ...records.stores.Q001[0],
+      ppto: 10000000,
+      sales: 12000000,
+      salesLY: 9600000,
+      units: 120,
+      tickets: 50,
+      traffic: 200,
+      unitsLY: 100,
+      ticketsLY: 45,
+    };
+    // Q002 decrece (-20% YoY) y tiene deuda
+    records.stores.Q002[0] = {
+      ...records.stores.Q002[0],
+      ppto: 10000000,
+      sales: 8000000,
+      salesLY: 10000000,
+      units: 70,
+      tickets: 45,
+      traffic: 300,
+      unitsLY: 95,
+      ticketsLY: 50,
+    };
+    // Q003 es tienda nueva (sin LY)
+    records.stores.Q003[0] = {
+      ...records.stores.Q003[0],
+      ppto: 5000000,
+      sales: 5500000,
+      salesLY: 0,
+      units: 60,
+      tickets: 30,
+      traffic: 0,
+    };
+
+    const analytics = computeDashboardAnalytics({
+      records,
+      config,
+      eventsMap: {},
+      effectiveStartDay: 1,
+      effectiveCutoffDay: 1,
+      storeFilter: 'ALL',
+      activationFilter: 'ALL',
+      visibleStores: stores,
+      activeCatalogStores: stores,
+      daysCount: 31,
+    });
+
+    const leaderObj = analytics.leadersSummary[0];
+    const msg = buildLeaderWhatsAppMessage(leaderObj, {
+      leaderStores: analytics.storesList,
+      config,
+      analytics,
+      dateRangeLabel: '01 al 01 Dic',
+      cutoffDateFormatted: '01/12/2026',
+      activeMonthName: 'Diciembre',
+      activationFilterLabel: 'Todos los días',
+    });
+
+    expect(msg).toContain('RESUMEN EJECUTIVO DE TU ZONA');
+    expect(msg).toContain('KPIs PRINCIPALES Y OPORTUNIDAD');
+    expect(msg).toContain('¡FELICITACIONES! TIENDAS QUE CRECEN / DESTACAN');
+    expect(msg).toContain('Q01 - Unicentro');
+    expect(msg).toContain('Q03 - Nueva Apertura');
+    expect(msg).toContain('FOCO PRIORITARIO (DECRECIMIENTO / DEUDA)');
+    expect(msg).toContain('Q02 - Plaza');
+    expect(msg).toContain('ESTADO POR TIENDA (3 PDV)');
   });
 });
