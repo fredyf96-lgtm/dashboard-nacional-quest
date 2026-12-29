@@ -217,11 +217,10 @@ export default function RegionesTab() {
   const activeCity = useMemo(() => {
     if (focusedCityObj) return focusedCityObj;
     if (selectedCityId) {
-      const found = regionalData.cities.find((c) => c.id === selectedCityId);
-      if (found) return found;
+      return filteredCities.find((c) => c.id === selectedCityId) || null;
     }
-    return filteredCities[0] || null;
-  }, [focusedCityObj, selectedCityId, filteredCities, regionalData.cities]);
+    return null;
+  }, [focusedCityObj, selectedCityId, filteredCities]);
 
   const activeStore = useMemo(() => {
     if (!focusedCityObj || !selectedStoreId) return null;
@@ -247,22 +246,35 @@ export default function RegionesTab() {
 
   const handleMarkerClickCity = useCallback((city) => {
     if (!city) return;
-    setSelectedCityId(city.id);
-    // Si tiene varias tiendas y ya estaba seleccionada (o clic directo), entrar a ver sus tiendas
-    if (city.storesCount > 1 && !city.isVirtual) {
-      setCityFilter(city.id);
-      setSelectedStoreId(null);
-      setFocusTrigger((n) => n + 1);
-    }
+    setSelectedCityId((prev) => (prev === city.id ? null : city.id));
+    setSelectedStoreId(null);
   }, []);
 
   const handleMarkerClickStore = useCallback((st) => {
     if (!st) return;
-    setSelectedStoreId(st.id);
+    setSelectedStoreId((prev) => (prev === st.id ? null : st.id));
   }, []);
+
+  const handleClearMapSelection = useCallback(() => {
+    if (mapMode === 'stores') {
+      setSelectedStoreId(null);
+    } else {
+      setSelectedCityId(null);
+    }
+  }, [mapMode]);
+
+  const handleCloseSummaryPanel = useCallback(() => {
+    if (cityFilter !== 'ALL') {
+      setCityFilter('ALL');
+      setFocusTrigger((n) => n + 1);
+    }
+    setSelectedCityId(null);
+    setSelectedStoreId(null);
+  }, [cityFilter]);
 
   const handleBackToColombia = useCallback(() => {
     setCityFilter('ALL');
+    setSelectedCityId(null);
     setSelectedStoreId(null);
     setFocusTrigger((n) => n + 1);
   }, []);
@@ -495,8 +507,14 @@ export default function RegionesTab() {
               : 'min-h-[72vh] lg:min-h-[82vh]'
           }`}
         >
-          {/* LIENZO INTERACTIVO LEAFLET (OCUPA 8 DE 12 COLS EN DESKTOP, 100% EN MÓVIL) */}
-          <div className="xl:col-span-8 relative border-b xl:border-b-0 xl:border-r border-slate-200 flex flex-col overflow-hidden">
+          {/* LIENZO INTERACTIVO LEAFLET (12 COLS SIN SELECCIÓN, 8 DE 12 COLS CON RESUMEN ABIERTO) */}
+          <div
+            className={`${
+              activeCity
+                ? 'xl:col-span-8 border-b xl:border-b-0 xl:border-r border-slate-200'
+                : 'xl:col-span-12'
+            } relative flex flex-col overflow-hidden`}
+          >
             {/* BARRA SUPERIOR FLOTANTE DE MODO ETIQUETAS + VOLVER A COLOMBIA */}
             <div
               data-export-ignore="1"
@@ -561,6 +579,21 @@ export default function RegionesTab() {
               </div>
             )}
 
+            {/* AVISO SUTIL CUANDO NO HAY UBICACIÓN SELECCIONADA O SIN RESULTADOS */}
+            {!activeCity && (
+              <div
+                data-export-ignore="1"
+                className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-[400] hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-[11px] font-bold shadow-md backdrop-blur-xs"
+              >
+                <MapPin className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                <span>
+                  {filteredCities.length === 0
+                    ? 'No hay ciudades para los filtros seleccionados'
+                    : 'Toca una ubicación en el mapa para ver su resumen'}
+                </span>
+              </div>
+            )}
+
             {/* LEYENDA COMPACTA */}
             <div className="absolute bottom-3 left-3 z-[400] bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-md px-2.5 py-1.5 text-[10px] space-y-1 max-w-[260px]">
               <div className="font-extrabold text-slate-950 uppercase flex items-center gap-1">
@@ -593,7 +626,11 @@ export default function RegionesTab() {
             {virtualCity && !focusedCityObj && (
               <button
                 type="button"
-                onClick={() => setSelectedCityId(virtualCity.id)}
+                onClick={() =>
+                  setSelectedCityId((prev) =>
+                    prev === virtualCity.id ? null : virtualCity.id
+                  )
+                }
                 className={`absolute bottom-3 right-3 z-[400] text-left px-2.5 py-1.5 rounded-xl border shadow-md transition-all cursor-pointer ${
                   activeCity?.id === virtualCity.id
                     ? 'bg-slate-900 text-white border-teal-400'
@@ -619,6 +656,7 @@ export default function RegionesTab() {
               mapIndicator={mapIndicator}
               config={config}
               isFullscreen={isFullscreen}
+              hasDetailPanel={Boolean(activeCity)}
               labelMode={labelMode}
               formatCityValue={formatMetricBadge}
               formatStoreValue={formatMetricBadge}
@@ -626,19 +664,20 @@ export default function RegionesTab() {
               getStoreColor={getMarkerColor}
               onSelectCity={handleMarkerClickCity}
               onSelectStore={handleMarkerClickStore}
+              onClearSelection={handleClearMapSelection}
               focusTrigger={focusTrigger}
             />
           </div>
 
-          {/* PANEL LATERAL DE DETALLE DE CIUDAD Y TIENDAS */}
-          <div className="xl:col-span-4 bg-white flex flex-col max-h-[82vh] overflow-y-auto">
-            {activeCity ? (
+          {/* PANEL LATERAL DE DETALLE DE CIUDAD Y TIENDAS (SOLO AL SELECCIONAR UNA UBICACIÓN) */}
+          {activeCity && (
+            <div className="xl:col-span-4 bg-white flex flex-col max-h-[82vh] overflow-y-auto">
               <div className="p-4 space-y-3.5">
                 <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200">
-                  <div>
+                  <div className="min-w-0">
                     <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-teal-700">
-                      <MapPin className="w-3.5 h-3.5" />
-                      <span>
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
                         {activeCity.regionName} · {activeCity.departmentName}
                       </span>
                     </div>
@@ -657,15 +696,26 @@ export default function RegionesTab() {
                       )}
                     </div>
                   </div>
-                  {!activeCity.isVirtual && cityFilter !== activeCity.id && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!activeCity.isVirtual && cityFilter !== activeCity.id && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectCityFilter(activeCity.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0D9488] hover:bg-teal-700 text-white text-[11px] font-extrabold cursor-pointer"
+                      >
+                        {activeCity.storesCount > 1 ? 'Ver tiendas en mapa' : 'Ver en mapa'}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => handleSelectCityFilter(activeCity.id)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#0D9488] hover:bg-teal-700 text-white text-[11px] font-extrabold cursor-pointer shrink-0"
+                      onClick={handleCloseSummaryPanel}
+                      title="Quitar selección"
+                      aria-label="Quitar selección"
+                      className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-200 text-slate-600 hover:text-slate-950 transition-colors cursor-pointer"
                     >
-                      Ver en mapa
+                      <X className="w-4 h-4" />
                     </button>
-                  )}
+                  </div>
                 </div>
 
                 {/* SI TOCÓ UNA TIENDA ESPECÍFICA EN EL MAPA, DESTACARLA ARRIBA */}
@@ -851,7 +901,7 @@ export default function RegionesTab() {
                             type="button"
                             onClick={() => {
                               if (cityFilter === activeCity.id) {
-                                setSelectedStoreId(st.id);
+                                setSelectedStoreId((prev) => (prev === st.id ? null : st.id));
                               } else {
                                 setStoreFilter(st.id);
                                 setActiveTab('dashboard');
@@ -903,12 +953,8 @@ export default function RegionesTab() {
                   </div>
                 </div>
               </div>
-            ) : (
-              <div className="p-8 text-center text-sm text-slate-500">
-                No hay ciudades para los filtros seleccionados.
-              </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
 

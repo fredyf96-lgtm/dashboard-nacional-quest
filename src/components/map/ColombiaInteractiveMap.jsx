@@ -91,6 +91,7 @@ export default function ColombiaInteractiveMap({
   mapIndicator = 'sales',
   config,
   isFullscreen = false,
+  hasDetailPanel = false,
   labelMode = 'smart', // 'smart' | 'all' | 'none'
   formatCityValue,
   formatStoreValue,
@@ -98,14 +99,20 @@ export default function ColombiaInteractiveMap({
   getStoreColor,
   onSelectCity,
   onSelectStore,
+  onClearSelection,
   focusTrigger = 0,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const tileLayerRef = useRef(null);
   const markersLayerRef = useRef(null);
+  const onClearSelectionRef = useRef(onClearSelection);
   const [mapStyle, setMapStyle] = useState('clean'); // 'clean' | 'streets'
   const [zoomTick, setZoomTick] = useState(0);
+
+  useEffect(() => {
+    onClearSelectionRef.current = onClearSelection;
+  }, [onClearSelection]);
 
   // 1. Inicializar instancia de Leaflet una sola vez
   useEffect(() => {
@@ -132,8 +139,10 @@ export default function ColombiaInteractiveMap({
     markersLayerRef.current = layerGroup;
 
     const triggerRecalc = () => setZoomTick((t) => t + 1);
+    const handleMapClick = () => onClearSelectionRef.current?.();
     map.on('zoomend', triggerRecalc);
     map.on('moveend', triggerRecalc);
+    map.on('click', handleMapClick);
 
     // Ajuste inicial de tamaño
     setTimeout(() => {
@@ -144,6 +153,7 @@ export default function ColombiaInteractiveMap({
     return () => {
       map.off('zoomend', triggerRecalc);
       map.off('moveend', triggerRecalc);
+      map.off('click', handleMapClick);
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
@@ -163,7 +173,7 @@ export default function ColombiaInteractiveMap({
     map.setMaxZoom(cfg.options.maxZoom || 16);
   }, [mapStyle]);
 
-  // 2. Recalcular dimensiones cuando entra/sale de pantalla completa
+  // 2. Recalcular dimensiones cuando entra/sale de pantalla completa o abre/cierra panel lateral
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -172,7 +182,7 @@ export default function ColombiaInteractiveMap({
       setZoomTick((v) => v + 1);
     }, 120);
     return () => clearTimeout(t);
-  }, [isFullscreen]);
+  }, [isFullscreen, hasDetailPanel]);
 
   // 3. Ajustar encuadre (fitBounds) cuando cambia región, modo ciudad o solicitud explícita de enfoque
   useEffect(() => {
@@ -215,7 +225,7 @@ export default function ColombiaInteractiveMap({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, regionFilter, selectedCityId, focusTrigger]);
+  }, [mode, regionFilter, focusTrigger]);
 
   // 4. Pintar marcadores y etiquetas con detección REAL de colisiones en píxeles de pantalla
   useEffect(() => {
@@ -297,7 +307,10 @@ export default function ColombiaInteractiveMap({
           icon,
           zIndexOffset: isSelected ? 900 : showLabel ? 300 : 100,
         });
-        marker.on('click', () => onSelectStore?.(st));
+        marker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          onSelectStore?.(st);
+        });
         marker.addTo(layer);
       });
     } else {
@@ -362,7 +375,10 @@ export default function ColombiaInteractiveMap({
           icon,
           zIndexOffset: isSelected ? 900 : showLabel ? 300 : 100,
         });
-        marker.on('click', () => onSelectCity?.(city));
+        marker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          onSelectCity?.(city);
+        });
         marker.addTo(layer);
       });
     }
