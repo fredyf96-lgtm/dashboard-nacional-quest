@@ -38,6 +38,7 @@ import {
 import SortTh from '../../components/common/SortTh';
 import ScopeFilterBar from '../../components/layout/ScopeFilterBar';
 import ActivationComparisonCard from '../common/ActivationComparisonCard';
+import ExportImageButton from '../common/ExportImageButton';
 import { useDashboard } from '../../context/DashboardContext';
 
 export default function DashboardTab() {
@@ -154,219 +155,240 @@ export default function DashboardTab() {
 
             <ActivationComparisonCard />
 
-            {/* BLOQUE 1 DE 6 KPI CARDS */}
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  PPTO RANGO
-                </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {fmtMillions(analytics.cumPptoCutoff, 1)}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                  Mes:{' '}
-                  <span className="font-bold text-slate-950">
-                    {fmtMillions(analytics.monthPpto, 1)}
-                  </span>
-                </div>
+            {/* BLOQUE EJECUTIVO DE 12 TARJETAS KPI (EXPORTABLE COMO IMAGEN) */}
+            <div data-export-card="1" className="space-y-2.5 sm:space-y-3">
+              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300 flex items-center justify-between gap-2">
+                <span>
+                  INDICADORES EJECUTIVOS · {activeScopeLabel} ({dateRangeLabel})
+                </span>
+                <ExportImageButton
+                  filename={`kpis-ejecutivos-${activeScopeLabel}`}
+                  variant="light"
+                />
               </div>
 
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  VENTA RANGO
+              {/* BLOQUE 1 DE 6 KPI CARDS */}
+              <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    PPTO RANGO
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                    {fmtMillions(analytics.cumPptoCutoff, 1)}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                    Mes:{' '}
+                    <span className="font-bold text-slate-950">
+                      {fmtMillions(analytics.monthPpto, 1)}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {fmtMillions(analytics.cumSalesCutoff, 1)}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                  Día corte:{' '}
-                  <span className="font-bold text-slate-950">
-                    {fmtMillions(analytics.cutoffRow?.sales || 0, 2)}
-                  </span>
-                </div>
-              </div>
 
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  % CUMPLIMIENTO
-                </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {fmtPct(analytics.cumCompliance, 1)}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                  Del día:{' '}
-                  <span className="font-bold text-slate-950">
-                    {fmtPct(analytics.cutoffRow?.complianceDay || 0, 1)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  DEUDA / COLCHÓN
-                </div>
-                <div
-                  className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
-                    analytics.cumDebt
-                  )}`}
-                >
-                  {fmtMillions(analytics.cumDebt, 1, true)}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                  Día:{' '}
-                  <span
-                    className={`font-bold ${getSignedTextColor(analytics.cutoffRow?.debtDay || 0)}`}
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    VENTA RANGO
+                  </div>
+                  <div
+                    className={`text-lg sm:text-2xl font-black mt-1 ${
+                      analytics.cumSalesCutoff < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                    }`}
                   >
-                    {fmtMillions(analytics.cutoffRow?.debtDay || 0, 1, true)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  VENTA PERDIDA REAL
-                </div>
-                <div
-                  className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
-                    analytics.impactAllThree
-                  )}`}
-                >
-                  {fmtMillions(analytics.impactAllThree, 1, true)}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
-                  {analytics.hasTrafficScope
-                    ? 'Neto Conv. + APF + PPF'
-                    : 'Neto APF + PPF'}
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  MAYOR PALANCA
-                </div>
-                <div
-                  className={`text-base sm:text-2xl font-black mt-1 truncate ${
-                    analytics.topLosingLever ? 'text-[#E11D48]' : 'text-slate-950'
-                  }`}
-                >
-                  {analytics.topLosingLever ? analytics.topLosingLever.name : 'En meta'}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
-                  {analytics.topLosingLever ? (
-                    <strong className="text-[#E11D48]">
-                      {fmtMillions(analytics.topLosingLever.impact, 1)}
-                    </strong>
-                  ) : (
-                    'Sin pérdida'
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* BLOQUE 2 DE 6 KPI CARDS */}
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  CONVERSIÓN (SENSOR)
-                </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {analytics.cumTrafficCutoff > 0
-                    ? fmtPct(analytics.cumConversion, 1)
-                    : 'N/A'}
-                </div>
-                <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
-                  {analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
-                    <span className={getSignedTextColor(analytics.impactConv)}>
-                      {analytics.impactConv < 0 ? '▼ ' : '▲ '}
-                      {fmtMillions(analytics.impactConv, 2, true)}
+                    {fmtMillions(analytics.cumSalesCutoff, 1)}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                    Día corte:{' '}
+                    <span
+                      className={`font-bold ${
+                        (analytics.cutoffRow?.sales || 0) < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                      }`}
+                    >
+                      {fmtMillions(analytics.cutoffRow?.sales || 0, 2)}
                     </span>
-                  ) : (
-                    <span className="text-slate-600">
-                      Meta: {fmtPct(config.targetConversion, 1)}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    % CUMPLIMIENTO
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                    {fmtPct(analytics.cumCompliance, 1)}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                    Del día:{' '}
+                    <span className="font-bold text-slate-950">
+                      {fmtPct(analytics.cutoffRow?.complianceDay || 0, 1)}
                     </span>
-                  )}
+                  </div>
                 </div>
-              </div>
 
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  APF (ART./FACT.)
-                </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {fmtDec(analytics.cumAPF, 2)}
-                </div>
-                <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
-                  {analytics.cumTicketsCutoff > 0 && analytics.cumUnitsCutoff > 0 ? (
-                    <span className={getSignedTextColor(analytics.impactAPF)}>
-                      {analytics.impactAPF < 0 ? '▼ ' : '▲ '}
-                      {fmtMillions(analytics.impactAPF, 2, true)}
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    DEUDA / COLCHÓN
+                  </div>
+                  <div
+                    className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
+                      analytics.cumDebt
+                    )}`}
+                  >
+                    {fmtMillions(analytics.cumDebt, 1, true)}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                    Día:{' '}
+                    <span
+                      className={`font-bold ${getSignedTextColor(analytics.cutoffRow?.debtDay || 0)}`}
+                    >
+                      {fmtMillions(analytics.cutoffRow?.debtDay || 0, 1, true)}
                     </span>
-                  ) : (
-                    <span className="text-slate-950">Meta: {fmtDec(config.targetAPF, 2)}</span>
-                  )}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    VENTA PERDIDA REAL
+                  </div>
+                  <div
+                    className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
+                      analytics.impactAllThree
+                    )}`}
+                  >
+                    {fmtMillions(analytics.impactAllThree, 1, true)}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
+                    {analytics.hasTrafficScope
+                      ? 'Neto Conv. + APF + PPF'
+                      : 'Neto APF + PPF'}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    MAYOR PALANCA
+                  </div>
+                  <div
+                    className={`text-base sm:text-2xl font-black mt-1 truncate ${
+                      analytics.topLosingLever ? 'text-[#E11D48]' : 'text-slate-950'
+                    }`}
+                  >
+                    {analytics.topLosingLever ? analytics.topLosingLever.name : 'En meta'}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
+                    {analytics.topLosingLever ? (
+                      <strong className="text-[#E11D48]">
+                        {fmtMillions(analytics.topLosingLever.impact, 1)}
+                      </strong>
+                    ) : (
+                      'Sin pérdida'
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  PPF (TICKET PROM.)
+              {/* BLOQUE 2 DE 6 KPI CARDS */}
+              <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    CONVERSIÓN (SENSOR)
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                    {analytics.cumTrafficCutoff > 0
+                      ? fmtPct(analytics.cumConversion, 1)
+                      : 'N/A'}
+                  </div>
+                  <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
+                    {analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
+                      <span className={getSignedTextColor(analytics.impactConv)}>
+                        {analytics.impactConv < 0 ? '▼ ' : '▲ '}
+                        {fmtMillions(analytics.impactConv, 2, true)}
+                      </span>
+                    ) : (
+                      <span className="text-slate-600">
+                        Meta: {fmtPct(config.targetConversion, 1)}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {analytics.cumTicketsCutoff > 0 ? fmtCOP(analytics.cumPPF) : '-'}
+
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    APF (ART./FACT.)
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                    {fmtDec(analytics.cumAPF, 2)}
+                  </div>
+                  <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
+                    {analytics.cumTicketsCutoff > 0 && analytics.cumUnitsCutoff !== 0 ? (
+                      <span className={getSignedTextColor(analytics.impactAPF)}>
+                        {analytics.impactAPF < 0 ? '▼ ' : '▲ '}
+                        {fmtMillions(analytics.impactAPF, 2, true)}
+                      </span>
+                    ) : (
+                      <span className="text-slate-950">Meta: {fmtDec(config.targetAPF, 2)}</span>
+                    )}
+                  </div>
                 </div>
-                <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
-                  {analytics.cumTicketsCutoff > 0 && analytics.cumSalesCutoff > 0 ? (
-                    <span className={getSignedTextColor(analytics.impactPPF)}>
-                      {analytics.impactPPF < 0 ? '▼ ' : '▲ '}
-                      {fmtMillions(analytics.impactPPF, 2, true)}
+
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    PPF (TICKET PROM.)
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                    {analytics.cumTicketsCutoff > 0 ? fmtCOP(analytics.cumPPF) : '-'}
+                  </div>
+                  <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
+                    {analytics.cumTicketsCutoff > 0 && analytics.cumSalesCutoff !== 0 ? (
+                      <span className={getSignedTextColor(analytics.impactPPF)}>
+                        {analytics.impactPPF < 0 ? '▼ ' : '▲ '}
+                        {fmtMillions(analytics.impactPPF, 2, true)}
+                      </span>
+                    ) : (
+                      <span className="text-slate-950">Meta: {fmtCOP(config.targetPPF)}</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    PPA (PRECIO/ART.)
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                    {analytics.cumUnitsCutoff > 0 ? fmtCOP(analytics.cumPPA) : '-'}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                    Meta:{' '}
+                    <span className="font-bold text-slate-950">
+                      {fmtThousandsK(analytics.ppaTarget)}
                     </span>
-                  ) : (
-                    <span className="text-slate-950">Meta: {fmtCOP(config.targetPPF)}</span>
-                  )}
+                  </div>
                 </div>
-              </div>
 
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  PPA (PRECIO/ART.)
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    TRÁFICO RANGO
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                    {analytics.cumTrafficCutoff > 0
+                      ? fmtInt(analytics.cumTrafficCutoff, true)
+                      : '0'}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
+                    Entradas cargadas
+                  </div>
                 </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {analytics.cumUnitsCutoff > 0 ? fmtCOP(analytics.cumPPA) : '-'}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                  Meta:{' '}
-                  <span className="font-bold text-slate-950">
-                    {fmtThousandsK(analytics.ppaTarget)}
-                  </span>
-                </div>
-              </div>
 
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  TRÁFICO RANGO
-                </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {analytics.cumTrafficCutoff > 0
-                    ? fmtInt(analytics.cumTrafficCutoff, true)
-                    : '0'}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
-                  Entradas cargadas
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                  FACTURAS RANGO
-                </div>
-                <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                  {fmtInt(analytics.cumTicketsCutoff, true)}
-                </div>
-                <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                  Unds:{' '}
-                  <span className="font-bold text-slate-950">
-                    {fmtInt(analytics.cumUnitsCutoff, true)}
-                  </span>
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    FACTURAS RANGO
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                    {fmtInt(analytics.cumTicketsCutoff, true)}
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                    Unds:{' '}
+                    <span className="font-bold text-slate-950">
+                      {fmtInt(analytics.cumUnitsCutoff, true)}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -377,16 +399,25 @@ export default function DashboardTab() {
                 EVOLUCIÓN DIARIA: PRESUPUESTO VS VENTA ({dateRangeLabel})
               </div>
 
-              <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <div
+                data-export-card="1"
+                className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <h3 className="text-sm sm:text-lg font-extrabold text-slate-950">
                     Ppto vs Venta por día ($M) · {activeMonthName} {config.year}
                   </h3>
-                  <ChartReplayButton
-                    replay={salesReplay}
-                    monthShort={activeMonthShort}
-                    endDay={effectiveCutoffDay}
-                  />
+                  <div className="flex items-center gap-2">
+                    <ChartReplayButton
+                      replay={salesReplay}
+                      monthShort={activeMonthShort}
+                      endDay={effectiveCutoffDay}
+                    />
+                    <ExportImageButton
+                      filename={`evolucion-diaria-venta-${activeScopeLabel}`}
+                      variant="light"
+                    />
+                  </div>
                 </div>
                 <div className="h-72 sm:h-[400px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -420,7 +451,7 @@ export default function DashboardTab() {
                         }}
                       />
                       <YAxis
-                        domain={salesReplay.isActive ? salesYDomain : [0, 'auto']}
+                        domain={salesReplay.isActive ? salesYDomain : ['auto', 'auto']}
                         tickFormatter={(v) =>
                           `$${Math.round(v / 1_000_000).toLocaleString('es-CO')}M`
                         }
@@ -431,6 +462,7 @@ export default function DashboardTab() {
                         }}
                         width={isMobile ? 54 : 68}
                       />
+                      <ReferenceLine y={0} stroke="#94A3B8" strokeDasharray="3 3" />
                       <Tooltip
                         formatter={(val, name) => [fmtCOP(val), name]}
                         labelFormatter={(d) => {
@@ -485,7 +517,7 @@ export default function DashboardTab() {
                             position="top"
                             offset={8}
                             formatter={(v) =>
-                              v && v > 0
+                              v !== null && v !== undefined && v !== 0
                                 ? Math.round(v / 1_000_000).toLocaleString('es-CO')
                                 : ''
                             }
@@ -506,10 +538,19 @@ export default function DashboardTab() {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
-                    Ppto vs Venta por semana ($M)
-                  </h3>
+                <div
+                  data-export-card="1"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                      Ppto vs Venta por semana ($M)
+                    </h3>
+                    <ExportImageButton
+                      filename={`ppto-vs-venta-semana-${activeScopeLabel}`}
+                      variant="light"
+                    />
+                  </div>
                   <div className="h-72 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
@@ -590,7 +631,7 @@ export default function DashboardTab() {
                             position="top"
                             offset={5}
                             formatter={(v) =>
-                              v > 0 ? `$${Math.round(v).toLocaleString('es-CO')}M` : ''
+                              v !== 0 ? `$${Math.round(v).toLocaleString('es-CO')}M` : ''
                             }
                             style={{
                               fill: '#0284C7',
@@ -604,10 +645,19 @@ export default function DashboardTab() {
                   </div>
                 </div>
 
-                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-1">
-                    Ppto vs Venta por activación / evento ($M)
-                  </h3>
+                <div
+                  data-export-card="1"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                      Ppto vs Venta por activación / evento ($M)
+                    </h3>
+                    <ExportImageButton
+                      filename={`ppto-vs-venta-activaciones-${activeScopeLabel}`}
+                      variant="light"
+                    />
+                  </div>
                   <div className="h-72 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
@@ -695,7 +745,7 @@ export default function DashboardTab() {
                             position="top"
                             offset={6}
                             formatter={(v) =>
-                              v > 0 ? `$${Math.round(v).toLocaleString('es-CO')}M` : ''
+                              v !== 0 ? `$${Math.round(v).toLocaleString('es-CO')}M` : ''
                             }
                             style={{
                               fill: '#0D9488',
@@ -718,7 +768,10 @@ export default function DashboardTab() {
               </div>
 
               <div className="grid grid-cols-1 gap-4">
-                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <div
+                  data-export-card="1"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
@@ -730,13 +783,19 @@ export default function DashboardTab() {
                         </span>
                       )}
                     </div>
-                    {analytics.cumTrafficCutoff > 0 && (
-                      <ChartReplayButton
-                        replay={convReplay}
-                        monthShort={activeMonthShort}
-                        endDay={effectiveCutoffDay}
+                    <div className="flex items-center gap-2">
+                      {analytics.cumTrafficCutoff > 0 && (
+                        <ChartReplayButton
+                          replay={convReplay}
+                          monthShort={activeMonthShort}
+                          endDay={effectiveCutoffDay}
+                        />
+                      )}
+                      <ExportImageButton
+                        filename={`tendencia-conversion-${activeScopeLabel}`}
+                        variant="light"
                       />
-                    )}
+                    </div>
                   </div>
                   <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
@@ -824,16 +883,25 @@ export default function DashboardTab() {
                   </div>
                 </div>
 
-                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <div
+                  data-export-card="1"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
                       Tendencia diaria: APF (Artículos por factura)
                     </h3>
-                    <ChartReplayButton
-                      replay={apfReplay}
-                      monthShort={activeMonthShort}
-                      endDay={effectiveCutoffDay}
-                    />
+                    <div className="flex items-center gap-2">
+                      <ChartReplayButton
+                        replay={apfReplay}
+                        monthShort={activeMonthShort}
+                        endDay={effectiveCutoffDay}
+                      />
+                      <ExportImageButton
+                        filename={`tendencia-apf-${activeScopeLabel}`}
+                        variant="light"
+                      />
+                    </div>
                   </div>
                   <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
@@ -920,16 +988,25 @@ export default function DashboardTab() {
                   </div>
                 </div>
 
-                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <div
+                  data-export-card="1"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
                       Tendencia diaria: PPF (Promedio por factura $)
                     </h3>
-                    <ChartReplayButton
-                      replay={ppfReplay}
-                      monthShort={activeMonthShort}
-                      endDay={effectiveCutoffDay}
-                    />
+                    <div className="flex items-center gap-2">
+                      <ChartReplayButton
+                        replay={ppfReplay}
+                        monthShort={activeMonthShort}
+                        endDay={effectiveCutoffDay}
+                      />
+                      <ExportImageButton
+                        filename={`tendencia-ppf-${activeScopeLabel}`}
+                        variant="light"
+                      />
+                    </div>
                   </div>
                   <div className="h-64 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
@@ -1019,10 +1096,19 @@ export default function DashboardTab() {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-6 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
-                    Venta perdida (−) / a favor (+) por palanca ($M)
-                  </h3>
+                <div
+                  data-export-card="1"
+                  className="lg:col-span-6 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                      Venta perdida (−) / a favor (+) por palanca ($M)
+                    </h3>
+                    <ExportImageButton
+                      filename={`venta-perdida-palancas-${activeScopeLabel}`}
+                      variant="light"
+                    />
+                  </div>
                   <div className="h-72 w-full">
                     {(() => {
                       const leverBars = [
@@ -1109,62 +1195,76 @@ export default function DashboardTab() {
                   </div>
                 </div>
 
-                <div className="lg:col-span-6 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                      <thead>
-                        <tr className="bg-[#0F172A] text-white">
-                          <SortTh
-                            label="Indicador"
-                            sortKey="name"
-                            sortCfg={semaforoSort.sortCfg}
-                            onSort={semaforoSort.toggleSort}
-                            align="left"
-                            className="hover:bg-slate-800"
-                          />
-                          <SortTh
-                            label="Venta perdida / A favor"
-                            sortKey="impact"
-                            sortCfg={semaforoSort.sortCfg}
-                            onSort={semaforoSort.toggleSort}
-                            align="right"
-                            className="hover:bg-slate-800"
-                          />
-                          <th className="py-2.5 px-3 text-center font-bold">Estado</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {semaforoSort.sortedRows.map((lev) => (
-                          <tr key={lev.key}>
-                            <td className="py-2.5 px-3 font-bold text-slate-950">{lev.name}</td>
-                            <td
-                              className={`py-2.5 px-3 text-right font-extrabold ${
-                                lev.status.tone === 'neutral'
-                                  ? 'text-slate-950'
-                                  : getSignedTextColor(lev.impact)
-                              }`}
-                            >
-                              {lev.status.tone === 'neutral'
-                                ? '-'
-                                : fmtMillions(lev.impact, 2, true)}
-                            </td>
-                            <td className="py-2.5 px-3 text-center">
-                              <span
-                                className={`inline-block px-2.5 py-0.5 rounded text-[11px] font-extrabold tracking-wide ${
-                                  lev.status.tone === 'red'
-                                    ? 'bg-rose-50 text-[#E11D48] border border-rose-200'
-                                    : lev.status.tone === 'green'
-                                    ? 'bg-emerald-50 text-[#059669] border border-emerald-200'
-                                    : 'bg-slate-100 text-slate-950 border border-slate-300'
+                <div
+                  data-export-card="1"
+                  className="lg:col-span-6 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                        Semáforo de palancas · {activeScopeLabel}
+                      </h3>
+                      <ExportImageButton
+                        filename={`semaforo-palancas-${activeScopeLabel}`}
+                        variant="light"
+                      />
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                        <thead>
+                          <tr className="bg-[#0F172A] text-white">
+                            <SortTh
+                              label="Indicador"
+                              sortKey="name"
+                              sortCfg={semaforoSort.sortCfg}
+                              onSort={semaforoSort.toggleSort}
+                              align="left"
+                              className="hover:bg-slate-800"
+                            />
+                            <SortTh
+                              label="Venta perdida / A favor"
+                              sortKey="impact"
+                              sortCfg={semaforoSort.sortCfg}
+                              onSort={semaforoSort.toggleSort}
+                              align="right"
+                              className="hover:bg-slate-800"
+                            />
+                            <th className="py-2.5 px-3 text-center font-bold">Estado</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {semaforoSort.sortedRows.map((lev) => (
+                            <tr key={lev.key}>
+                              <td className="py-2.5 px-3 font-bold text-slate-950">{lev.name}</td>
+                              <td
+                                className={`py-2.5 px-3 text-right font-extrabold ${
+                                  lev.status.tone === 'neutral'
+                                    ? 'text-slate-950'
+                                    : getSignedTextColor(lev.impact)
                                 }`}
                               >
-                                {lev.status.label}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                                {lev.status.tone === 'neutral'
+                                  ? '-'
+                                  : fmtMillions(lev.impact, 2, true)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <span
+                                  className={`inline-block px-2.5 py-0.5 rounded text-[11px] font-extrabold tracking-wide ${
+                                    lev.status.tone === 'red'
+                                      ? 'bg-rose-50 text-[#E11D48] border border-rose-200'
+                                      : lev.status.tone === 'green'
+                                      ? 'bg-emerald-50 text-[#059669] border border-emerald-200'
+                                      : 'bg-slate-100 text-slate-950 border border-slate-300'
+                                  }`}
+                                >
+                                  {lev.status.label}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
 
                   <div className="mt-3 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs sm:text-sm font-bold text-slate-950">
@@ -1185,7 +1285,10 @@ export default function DashboardTab() {
                     )}
                   </div>
 
-                  <div className="mt-2 flex items-center justify-between text-xs text-slate-950">
+                  <div
+                    data-export-ignore="1"
+                    className="mt-2 flex items-center justify-between text-xs text-slate-950"
+                  >
                     <span>Detalle diario y efecto PPA:</span>
                     <button
                       onClick={() => setActiveTab('perdida')}
@@ -1200,172 +1303,189 @@ export default function DashboardTab() {
 
             {/* ESTE AÑO VS AÑO PASADO */}
             <div className="space-y-2.5 sm:space-y-3">
-              <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300 flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  ESTE AÑO VS AÑO PASADO ({dateRangeLabel} · {activeScopeLabel})
-                </span>
-                {analytics.newStoresCount > 0 && !analytics.isSingleNewStore && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-[10px] sm:text-[11px] font-extrabold normal-case tracking-normal">
-                    Comparables · excluye {analytics.newStoresCount}{' '}
-                    {analytics.newStoresCount === 1 ? 'tienda nueva' : 'tiendas nuevas'} (
-                    {fmtMillions(analytics.newStoresSales, 1)})
+              <div data-export-card="1" className="space-y-2.5 sm:space-y-3">
+                <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    ESTE AÑO VS AÑO PASADO ({dateRangeLabel} · {activeScopeLabel})
                   </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
-                <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    VENTA VS LY {analytics.newStoresCount > 0 && !analytics.isSingleNewStore ? '(COMP.)' : ''}
-                  </div>
-                  {analytics.isSingleNewStore ? (
-                    <>
-                      <div className="mt-1.5">
-                        <span className="inline-block px-2.5 py-1 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-xs font-extrabold uppercase">
-                          Tienda Nueva
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-600 mt-1 truncate">
-                        {fmtMillions(analytics.cumSalesCutoff, 1)} · Sin base LY
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div
-                        className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
-                          analytics.varSalesYoY
-                        )}`}
-                      >
-                        {analytics.lySalesCutoff > 0
-                          ? fmtPct(analytics.varSalesYoY, 1, true)
-                          : '—'}
-                      </div>
-                      <div className="text-[11px] text-slate-950 mt-1 truncate">
-                        {fmtMillions(analytics.comparableSalesCutoff, 1)} vs{' '}
-                        {fmtMillions(analytics.lySalesCutoff, 1)}
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    FACTURAS VS LY
-                  </div>
-                  <div
-                    className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
-                      analytics.varTicketsYoY
-                    )}`}
-                  >
-                    {analytics.isSingleNewStore
-                      ? 'Nueva'
-                      : analytics.lyTicketsCutoff > 0
-                      ? fmtPct(analytics.varTicketsYoY, 1, true)
-                      : '—'}
-                  </div>
-                  <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {fmtInt(analytics.comparableTicketsCutoff, true)} vs{' '}
-                    {fmtInt(analytics.lyTicketsCutoff, true)}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {analytics.newStoresCount > 0 && !analytics.isSingleNewStore && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-[10px] sm:text-[11px] font-extrabold normal-case tracking-normal">
+                        Comparables · excluye {analytics.newStoresCount}{' '}
+                        {analytics.newStoresCount === 1 ? 'tienda nueva' : 'tiendas nuevas'} (
+                        {fmtMillions(analytics.newStoresSales, 1)})
+                      </span>
+                    )}
+                    <ExportImageButton
+                      filename={`kpis-este-ano-vs-pasado-${activeScopeLabel}`}
+                      variant="light"
+                    />
                   </div>
                 </div>
 
-                <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    TRÁFICO VS LY
+                <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
+                  <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
+                    <div className="text-[10px] font-extrabold uppercase text-slate-950">
+                      VENTA VS LY {analytics.newStoresCount > 0 && !analytics.isSingleNewStore ? '(COMP.)' : ''}
+                    </div>
+                    {analytics.isSingleNewStore ? (
+                      <>
+                        <div className="mt-1.5">
+                          <span className="inline-block px-2.5 py-1 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-xs font-extrabold uppercase">
+                            Tienda Nueva
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-1 truncate">
+                          {fmtMillions(analytics.cumSalesCutoff, 1)} · Sin base LY
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div
+                          className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
+                            analytics.varSalesYoY
+                          )}`}
+                        >
+                          {analytics.lySalesCutoff > 0
+                            ? fmtPct(analytics.varSalesYoY, 1, true)
+                            : '—'}
+                        </div>
+                        <div className="text-[11px] text-slate-950 mt-1 truncate">
+                          {fmtMillions(analytics.comparableSalesCutoff, 1)} vs{' '}
+                          {fmtMillions(analytics.lySalesCutoff, 1)}
+                        </div>
+                      </>
+                    )}
                   </div>
-                  <div
-                    className={`text-lg sm:text-xl font-black mt-1 ${
-                      analytics.lyTrafficCutoff > 0
-                        ? getSignedTextColor(analytics.varTrafficYoY)
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    {analytics.lyTrafficCutoff > 0
-                      ? fmtPct(analytics.varTrafficYoY, 1, true)
-                      : 'N/A'}
-                  </div>
-                  <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {analytics.lyTrafficCutoff > 0
-                      ? `${fmtInt(analytics.cumTrafficCutoff, true)} vs ${fmtInt(
-                          analytics.lyTrafficCutoff,
-                          true
-                        )}`
-                      : 'Sin tráfico LY'}
-                  </div>
-                </div>
 
-                <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    CONVERSIÓN VS LY
+                  <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
+                    <div className="text-[10px] font-extrabold uppercase text-slate-950">
+                      FACTURAS VS LY
+                    </div>
+                    <div
+                      className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
+                        analytics.varTicketsYoY
+                      )}`}
+                    >
+                      {analytics.isSingleNewStore
+                        ? 'Nueva'
+                        : analytics.lyTicketsCutoff > 0
+                        ? fmtPct(analytics.varTicketsYoY, 1, true)
+                        : '—'}
+                    </div>
+                    <div className="text-[11px] text-slate-950 mt-1 truncate">
+                      {fmtInt(analytics.comparableTicketsCutoff, true)} vs{' '}
+                      {fmtInt(analytics.lyTicketsCutoff, true)}
+                    </div>
                   </div>
-                  <div
-                    className={`text-lg sm:text-xl font-black mt-1 ${
-                      analytics.lyConvCutoff > 0
-                        ? getSignedTextColor(analytics.varConvPP)
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    {analytics.lyConvCutoff > 0
-                      ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(
-                          analytics.varConvPP,
-                          1
-                        )} pp`
-                      : 'N/A'}
-                  </div>
-                  <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {analytics.lyConvCutoff > 0
-                      ? `${fmtPct(analytics.cumConversion, 1)} vs ${fmtPct(
-                          analytics.lyConvCutoff,
-                          1
-                        )}`
-                      : 'Sin base conv. LY'}
-                  </div>
-                </div>
 
-                <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    PPF VS LY
+                  <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
+                    <div className="text-[10px] font-extrabold uppercase text-slate-950">
+                      TRÁFICO VS LY
+                    </div>
+                    <div
+                      className={`text-lg sm:text-xl font-black mt-1 ${
+                        analytics.lyTrafficCutoff > 0
+                          ? getSignedTextColor(analytics.varTrafficYoY)
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {analytics.lyTrafficCutoff > 0
+                        ? fmtPct(analytics.varTrafficYoY, 1, true)
+                        : 'N/A'}
+                    </div>
+                    <div className="text-[11px] text-slate-950 mt-1 truncate">
+                      {analytics.lyTrafficCutoff > 0
+                        ? `${fmtInt(analytics.cumTrafficCutoff, true)} vs ${fmtInt(
+                            analytics.lyTrafficCutoff,
+                            true
+                          )}`
+                        : 'Sin tráfico LY'}
+                    </div>
                   </div>
-                  <div
-                    className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
-                      analytics.varPPFYoY
-                    )}`}
-                  >
-                    {fmtPct(analytics.varPPFYoY, 1, true)}
-                  </div>
-                  <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {fmtThousandsK(analytics.cumPPF)} vs {fmtThousandsK(analytics.lyPPFCutoff)}
-                  </div>
-                </div>
 
-                <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-950">
-                    APF VS LY
+                  <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
+                    <div className="text-[10px] font-extrabold uppercase text-slate-950">
+                      CONVERSIÓN VS LY
+                    </div>
+                    <div
+                      className={`text-lg sm:text-xl font-black mt-1 ${
+                        analytics.lyConvCutoff > 0
+                          ? getSignedTextColor(analytics.varConvPP)
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {analytics.lyConvCutoff > 0
+                        ? `${analytics.varConvPP > 0 ? '+' : ''}${fmtDec(
+                            analytics.varConvPP,
+                            1
+                          )} pp`
+                        : 'N/A'}
+                    </div>
+                    <div className="text-[11px] text-slate-950 mt-1 truncate">
+                      {analytics.lyConvCutoff > 0
+                        ? `${fmtPct(analytics.cumConversion, 1)} vs ${fmtPct(
+                            analytics.lyConvCutoff,
+                            1
+                          )}`
+                        : 'Sin base conv. LY'}
+                    </div>
                   </div>
-                  <div
-                    className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
-                      analytics.varAPFYoY
-                    )}`}
-                  >
-                    {fmtPct(analytics.varAPFYoY, 1, true)}
+
+                  <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
+                    <div className="text-[10px] font-extrabold uppercase text-slate-950">
+                      PPF VS LY
+                    </div>
+                    <div
+                      className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
+                        analytics.varPPFYoY
+                      )}`}
+                    >
+                      {fmtPct(analytics.varPPFYoY, 1, true)}
+                    </div>
+                    <div className="text-[11px] text-slate-950 mt-1 truncate">
+                      {fmtThousandsK(analytics.cumPPF)} vs {fmtThousandsK(analytics.lyPPFCutoff)}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-950 mt-1 truncate">
-                    {fmtDec(analytics.cumAPF, 2)} vs {fmtDec(analytics.lyAPFCutoff, 2)}
+
+                  <div className="bg-white rounded-xl p-3 border border-slate-200 shadow-xs">
+                    <div className="text-[10px] font-extrabold uppercase text-slate-950">
+                      APF VS LY
+                    </div>
+                    <div
+                      className={`text-lg sm:text-xl font-black mt-1 ${getSignedTextColor(
+                        analytics.varAPFYoY
+                      )}`}
+                    >
+                      {fmtPct(analytics.varAPFYoY, 1, true)}
+                    </div>
+                    <div className="text-[11px] text-slate-950 mt-1 truncate">
+                      {fmtDec(analytics.cumAPF, 2)} vs {fmtDec(analytics.lyAPFCutoff, 2)}
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <div
+                  data-export-card="1"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
                       Venta diaria: este año vs año pasado ($)
                     </h3>
-                    <ChartReplayButton
-                      replay={yoyReplay}
-                      monthShort={activeMonthShort}
-                      endDay={effectiveCutoffDay}
-                    />
+                    <div className="flex items-center gap-2">
+                      <ChartReplayButton
+                        replay={yoyReplay}
+                        monthShort={activeMonthShort}
+                        endDay={effectiveCutoffDay}
+                      />
+                      <ExportImageButton
+                        filename={`venta-diaria-vs-ly-${activeScopeLabel}`}
+                        variant="light"
+                      />
+                    </div>
                   </div>
                   <div className="h-72 sm:h-80 w-full">
                     <ResponsiveContainer width="100%" height="100%">
@@ -1394,7 +1514,7 @@ export default function DashboardTab() {
                           }}
                         />
                         <YAxis
-                          domain={yoyReplay.isActive ? yoyYDomain : [0, 'auto']}
+                          domain={yoyReplay.isActive ? yoyYDomain : ['auto', 'auto']}
                           tickFormatter={(v) =>
                             `$${Math.round(v / 1_000_000).toLocaleString('es-CO')}M`
                           }
@@ -1405,6 +1525,7 @@ export default function DashboardTab() {
                           }}
                           width={isMobile ? 54 : 66}
                         />
+                        <ReferenceLine y={0} stroke="#94A3B8" strokeDasharray="3 3" />
                         <Tooltip
                           formatter={(v, n) => [fmtCOP(v), n]}
                           labelFormatter={(d) => `Día ${d} ${activeMonthShort}`}
@@ -1439,10 +1560,19 @@ export default function DashboardTab() {
                   </div>
                 </div>
 
-                <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <h3 className="text-center text-sm sm:text-base font-extrabold text-slate-950 mb-3">
-                    Variación % vs año pasado por indicador
-                  </h3>
+                <div
+                  data-export-card="1"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                      Variación % vs año pasado por indicador
+                    </h3>
+                    <ExportImageButton
+                      filename={`variacion-yoy-indicadores-${activeScopeLabel}`}
+                      variant="light"
+                    />
+                  </div>
                   <div className="h-72 sm:h-80 w-full">
                     {(() => {
                       const yoyData = [
@@ -1618,18 +1748,31 @@ export default function DashboardTab() {
               </div>
 
               {/* PPTO VS VENTA: POR LÍDER EN NACIONAL · POR TIENDA AL FILTRAR LÍDER */}
-              <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <div
+                data-export-card="1"
+                className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
                     {isGroupedByLeader
                       ? 'Ppto vs Venta por Líder ($M) · Filtra un líder arriba para ver sus tiendas'
                       : `Ppto vs Venta por tienda ($M) · ${activeScopeLabel}`}
                   </h3>
-                  {isGroupedByLeader && (
-                    <span className="text-[11px] font-bold text-[#0D9488]">
-                      Vista agrupada nacional ({analytics.leadersSummary.length} líderes)
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {isGroupedByLeader && (
+                      <span className="text-[11px] font-bold text-[#0D9488] hidden sm:inline">
+                        Vista agrupada nacional ({analytics.leadersSummary.length} líderes)
+                      </span>
+                    )}
+                    <ExportImageButton
+                      filename={
+                        isGroupedByLeader
+                          ? 'ppto-vs-venta-lideres'
+                          : `ppto-vs-venta-tiendas-${activeScopeLabel}`
+                      }
+                      variant="light"
+                    />
+                  </div>
                 </div>
 
                 {(() => {
@@ -1688,7 +1831,10 @@ export default function DashboardTab() {
                               tick={createStoreAxisTick(isMobile)}
                             />
                             <YAxis
-                              domain={[0, (dataMax) => Math.ceil((dataMax || 10) * 1.15)]}
+                              domain={[
+                                (dataMin) => Math.min(0, Math.floor((dataMin || 0) * 1.15)),
+                                (dataMax) => Math.ceil((dataMax || 10) * 1.15),
+                              ]}
                               tickFormatter={(v) =>
                                 `$${Math.round(v).toLocaleString('es-CO')}M`
                               }
@@ -1699,6 +1845,7 @@ export default function DashboardTab() {
                               }}
                               width={isMobile ? 54 : 66}
                             />
+                            <ReferenceLine y={0} stroke="#94A3B8" strokeDasharray="3 3" />
                             <Tooltip
                               formatter={(v, n) => [
                                 `$${Number(v).toLocaleString('es-CO', {
@@ -1752,7 +1899,7 @@ export default function DashboardTab() {
                                 position="top"
                                 offset={5}
                                 formatter={(v) =>
-                                  v > 0
+                                  v !== 0
                                     ? isMobile || barChartItems.length > 12
                                       ? Math.round(v).toLocaleString('es-CO')
                                       : `$${Math.round(v).toLocaleString('es-CO')}M`
@@ -1774,7 +1921,10 @@ export default function DashboardTab() {
               </div>
 
               {/* RANKING CON MODO CARRERA (POR LÍDER EN NACIONAL · POR TIENDA EN ZONA) */}
-              <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <div
+                data-export-card="1"
+                className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
@@ -1790,7 +1940,7 @@ export default function DashboardTab() {
                     />
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-extrabold text-slate-950">Indicador ►</span>
+                    <span className="text-xs font-extrabold text-slate-950 hidden sm:inline">Indicador ►</span>
                     <div className="bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1">
                       <select
                         value={rankingIndicator}
@@ -1807,6 +1957,10 @@ export default function DashboardTab() {
                         <option value="debt">Deuda / Colchón ($M)</option>
                       </select>
                     </div>
+                    <ExportImageButton
+                      filename={`ranking-${rankingIndicator}-${activeScopeLabel}`}
+                      variant="light"
+                    />
                   </div>
                 </div>
 

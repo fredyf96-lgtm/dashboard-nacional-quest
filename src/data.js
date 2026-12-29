@@ -890,13 +890,17 @@ export function normalizeStoreRecords(rawRecords, year, monthNum, storesList = S
 export function parseExcelNumber(rawVal) {
   if (rawVal === null || rawVal === undefined) return 0;
   let s = String(rawVal)
+    .replace(/[\u2212\u2013]/g, '-')
     .replace(/\$/g, '')
     .replace(/%/g, '')
     .replace(/\s+/g, '')
     .trim();
   if (!s || s === '-' || s === '—') return 0;
 
-  const isNeg = s.startsWith('-') || (s.startsWith('(') && s.endsWith(')'));
+  const isNeg =
+    s.startsWith('-') ||
+    s.endsWith('-') ||
+    (s.startsWith('(') && s.endsWith(')'));
   s = s.replace(/[()+-]/g, '');
 
   const hasComma = s.includes(',');
@@ -949,6 +953,10 @@ function buildStoreMatcher(catalogStores, storeNames = {}) {
     if (rawCode) {
       const idFromCode = normalizeStoreId(rawCode, ciaHint);
       if (byId.has(idFromCode)) return byId.get(idFromCode);
+    }
+    const directId = normalizeStoreId(rawLabel, ciaHint);
+    if (directId && byId.has(directId)) {
+      return byId.get(directId);
     }
     const idFromLabel = extractStoreCodeFromText(rawLabel, ciaHint);
     if (idFromLabel && byId.has(idFromLabel)) {
@@ -1242,9 +1250,9 @@ export function parseTrafficReportFromExcel(
     }
 
     const traffic = Math.max(0, Math.round(parseExcelNumber(cells[cols.entradas])));
-    const sales = Math.max(0, Math.round(parseExcelNumber(cells[cols.venta])));
-    const tickets = Math.max(0, Math.round(parseExcelNumber(cells[cols.facturas])));
-    const units = Math.max(0, Math.round(parseExcelNumber(cells[cols.articulos])));
+    const sales = Math.round(parseExcelNumber(cells[cols.venta]));
+    const tickets = Math.round(parseExcelNumber(cells[cols.facturas]));
+    const units = Math.round(parseExcelNumber(cells[cols.articulos]));
 
     if (!updatesByStoreDay[st.id]) updatesByStoreDay[st.id] = {};
     if (!updatesByStoreDay[st.id][dayNum]) updatesByStoreDay[st.id][dayNum] = {};
@@ -1454,9 +1462,13 @@ export function parseDailySalesReportFromExcel(
       continue;
     }
 
-    const readCol = (idx) =>
+    const readNonNegCol = (idx) =>
       idx >= 0 && idx < cells.length
         ? Math.max(0, Math.round(parseExcelNumber(cells[idx])))
+        : 0;
+    const readSignedCol = (idx) =>
+      idx >= 0 && idx < cells.length
+        ? Math.round(parseExcelNumber(cells[idx]))
         : 0;
 
     let ppto = 0;
@@ -1468,40 +1480,40 @@ export function parseDailySalesReportFromExcel(
     let ticketsLY = 0;
 
     if (hasDynamicCols) {
-      ppto = readCol(cols.ppto);
-      sales = readCol(cols.sales);
-      salesLY = readCol(cols.salesLY);
-      units = readCol(cols.units);
-      unitsLY = readCol(cols.unitsLY);
-      tickets = readCol(cols.tickets);
-      ticketsLY = readCol(cols.ticketsLY);
+      ppto = readNonNegCol(cols.ppto);
+      sales = readSignedCol(cols.sales);
+      salesLY = readSignedCol(cols.salesLY);
+      units = readSignedCol(cols.units);
+      unitsLY = readSignedCol(cols.unitsLY);
+      tickets = readSignedCol(cols.tickets);
+      ticketsLY = readSignedCol(cols.ticketsLY);
     } else {
       const nums = cells.slice(storeCellIdx + 1).map((c) => parseExcelNumber(c));
       if (nums.length >= 21) {
         ppto = Math.max(0, Math.round(nums[0] || 0));
-        sales = Math.max(0, Math.round(nums[1] || 0));
-        salesLY = Math.max(0, Math.round(nums[7] || 0));
-        units = Math.max(0, Math.round(nums[15] || 0));
-        unitsLY = Math.max(0, Math.round(nums[18] || 0));
-        tickets = Math.max(0, Math.round(nums[20] || 0));
-        ticketsLY = Math.max(0, Math.round(nums[21] || 0));
+        sales = Math.round(nums[1] || 0);
+        salesLY = Math.round(nums[7] || 0);
+        units = Math.round(nums[15] || 0);
+        unitsLY = Math.round(nums[18] || 0);
+        tickets = Math.round(nums[20] || 0);
+        ticketsLY = Math.round(nums[21] || 0);
       } else if (nums.length >= 9) {
         ppto = Math.max(0, Math.round(nums[0] || 0));
-        sales = Math.max(0, Math.round(nums[1] || 0));
-        salesLY = Math.max(0, Math.round(nums[3] || 0));
-        units = Math.max(0, Math.round(nums[5] || 0));
-        unitsLY = Math.max(0, Math.round(nums[6] || 0));
-        tickets = Math.max(0, Math.round(nums[8] || 0));
-        ticketsLY = Math.max(0, Math.round(nums[9] || 0));
+        sales = Math.round(nums[1] || 0);
+        salesLY = Math.round(nums[3] || 0);
+        units = Math.round(nums[5] || 0);
+        unitsLY = Math.round(nums[6] || 0);
+        tickets = Math.round(nums[8] || 0);
+        ticketsLY = Math.round(nums[9] || 0);
       } else if (nums.length >= 4) {
         ppto = Math.max(0, Math.round(nums[0] || 0));
-        sales = Math.max(0, Math.round(nums[1] || 0));
-        units = Math.max(0, Math.round(nums[2] || 0));
-        tickets = Math.max(0, Math.round(nums[3] || 0));
+        sales = Math.round(nums[1] || 0);
+        units = Math.round(nums[2] || 0);
+        tickets = Math.round(nums[3] || 0);
       } else {
-        sales = Math.max(0, Math.round(nums[0] || 0));
-        units = Math.max(0, Math.round(nums[1] || 0));
-        tickets = Math.max(0, Math.round(nums[2] || 0));
+        sales = Math.round(nums[0] || 0);
+        units = Math.round(nums[1] || 0);
+        tickets = Math.round(nums[2] || 0);
       }
     }
 
@@ -1621,7 +1633,7 @@ export function parseBulkMatrixFromExcel(
     for (let d = 1; d <= daysCount; d++) {
       const cellIdx = dataStart + (d - 1);
       if (cellIdx < cells.length && cells[cellIdx] !== '') {
-        const val = Math.max(0, Math.round(parseExcelNumber(cells[cellIdx])));
+        const val = Math.round(parseExcelNumber(cells[cellIdx]));
         daysMap[d] = val;
         totalAmount += val;
       }

@@ -278,14 +278,15 @@ export default function CapturaTab() {
                       <td className="py-1.5 px-1.5 bg-sky-50/40">
                         <input
                           type="number"
-                          min="0"
                           readOnly={!isAdminUnlocked}
                           value={d.sales || ''}
                           placeholder="0"
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'sales', e.target.value)
                           }
-                          className="w-24 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-extrabold text-slate-950"
+                          className={`w-24 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-extrabold ${
+                            d.sales < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                          }`}
                         />
                       </td>
 
@@ -296,28 +297,30 @@ export default function CapturaTab() {
                       <td className="py-1.5 px-1.5 bg-sky-50/40">
                         <input
                           type="number"
-                          min="0"
                           readOnly={!isAdminUnlocked}
                           value={d.units || ''}
                           placeholder="0"
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'units', e.target.value)
                           }
-                          className="w-16 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-bold text-slate-950"
+                          className={`w-16 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-bold ${
+                            d.units < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                          }`}
                         />
                       </td>
 
                       <td className="py-1.5 px-1.5 bg-sky-50/40">
                         <input
                           type="number"
-                          min="0"
                           readOnly={!isAdminUnlocked}
                           value={d.tickets || ''}
                           placeholder="0"
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'tickets', e.target.value)
                           }
-                          className="w-16 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-bold text-slate-950"
+                          className={`w-16 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-bold ${
+                            d.tickets < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                          }`}
                         />
                       </td>
 
@@ -338,14 +341,15 @@ export default function CapturaTab() {
                       <td className="py-1.5 px-1.5 bg-indigo-50/40">
                         <input
                           type="number"
-                          min="0"
                           readOnly={!isAdminUnlocked}
                           value={d.salesLY || ''}
                           placeholder="0"
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'salesLY', e.target.value)
                           }
-                          className="w-24 text-right px-1.5 py-1 bg-indigo-50/80 border border-indigo-200 rounded font-bold text-slate-950"
+                          className={`w-24 text-right px-1.5 py-1 bg-indigo-50/80 border border-indigo-200 rounded font-bold ${
+                            d.salesLY < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                          }`}
                         />
                       </td>
 
@@ -360,7 +364,6 @@ export default function CapturaTab() {
                       <td className="py-1.5 px-1.5 bg-indigo-50/40">
                         <input
                           type="number"
-                          min="0"
                           readOnly={!isAdminUnlocked}
                           value={d.unitsLY || ''}
                           placeholder="0"
@@ -374,7 +377,6 @@ export default function CapturaTab() {
                       <td className="py-1.5 px-1.5 bg-indigo-50/40">
                         <input
                           type="number"
-                          min="0"
                           readOnly={!isAdminUnlocked}
                           value={d.ticketsLY || ''}
                           placeholder="0"

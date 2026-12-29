@@ -115,17 +115,17 @@ export function computeDashboardAnalytics({
       const ppa = units > 0 ? sales / units : 0;
       const sensorPPF = sensorTickets > 0 ? sensorSales / sensorTickets : ppf;
 
-      const hasData = sales > 0 || tickets > 0 || traffic > 0;
+      const hasData = sales !== 0 || tickets !== 0 || traffic > 0;
       const lostConv =
         sensorTraffic > 0 && sensorTickets > 0
           ? (sensorTickets - sensorTraffic * convTargetFrac) * sensorPPF
           : 0;
       const lostAPF =
-        tickets > 0 && units > 0 ? (units - tickets * apfTarget) * ppa : 0;
+        tickets > 0 && units !== 0 ? (units - tickets * apfTarget) * ppa : 0;
       const lostPPF =
-        tickets > 0 && sales > 0 ? sales - tickets * ppfTarget : 0;
+        tickets > 0 && sales !== 0 ? sales - tickets * ppfTarget : 0;
       const lostPPA =
-        units > 0 && sales > 0 ? sales - units * ppaTarget : 0;
+        units > 0 && sales !== 0 ? sales - units * ppaTarget : 0;
 
       const lostSensorAllThree =
         sensorTraffic > 0
@@ -190,7 +190,7 @@ export function computeDashboardAnalytics({
 
     const summarizeBucket = (bucketDays) => {
       const dias = bucketDays.length;
-      const diasConVenta = bucketDays.filter((d) => d.sales > 0).length;
+      const diasConVenta = bucketDays.filter((d) => d.sales !== 0).length;
       const divisor = diasConVenta > 0 ? diasConVenta : dias;
       const ppto = bucketDays.reduce((a, d) => a + (Number(d.ppto) || 0), 0);
       const sales = bucketDays.reduce((a, d) => a + (Number(d.sales) || 0), 0);
@@ -332,7 +332,7 @@ export function computeDashboardAnalytics({
         comparableSensorTrafficCutoff += stSensorTraffic;
         lySensorTicketsCutoff += stSensorTicketsLY;
         lySensorTrafficCutoff += stSensorTrafficLY;
-      } else if (stSales > 0) {
+      } else if (stSales !== 0) {
         newStoresCount += 1;
         newStoresSales += stSales;
       }
@@ -410,7 +410,7 @@ export function computeDashboardAnalytics({
       lyPPACutoff > 0 ? ((compPPACutoff - lyPPACutoff) / lyPPACutoff) * 100 : 0;
 
     const hasActivityCutoff =
-      cumSalesCutoff > 0 || cumTicketsCutoff > 0 || cumTrafficCutoff > 0;
+      cumSalesCutoff !== 0 || cumTicketsCutoff !== 0 || cumTrafficCutoff > 0;
 
     const impactConv =
       cumSensorTrafficCutoff > 0 && cumSensorTicketsCutoff > 0
@@ -418,15 +418,15 @@ export function computeDashboardAnalytics({
           cumSensorPPF
         : 0;
     const impactAPF =
-      cumTicketsCutoff > 0 && cumUnitsCutoff > 0
+      cumTicketsCutoff > 0 && cumUnitsCutoff !== 0
         ? (cumUnitsCutoff - cumTicketsCutoff * apfTarget) * cumPPA
         : 0;
     const impactPPF =
-      cumTicketsCutoff > 0 && cumSalesCutoff > 0
+      cumTicketsCutoff > 0 && cumSalesCutoff !== 0
         ? cumSalesCutoff - cumTicketsCutoff * ppfTarget
         : 0;
     const impactPPA =
-      cumUnitsCutoff > 0 && cumSalesCutoff > 0
+      cumUnitsCutoff > 0 && cumSalesCutoff !== 0
         ? cumSalesCutoff - cumUnitsCutoff * ppaTarget
         : 0;
 
@@ -474,7 +474,7 @@ export function computeDashboardAnalytics({
         simulatedSales: cumSalesCutoff - impactAPF,
         notApplicable: false,
         status: getLeverStatus(
-          cumTicketsCutoff > 0 && cumUnitsCutoff > 0,
+          cumTicketsCutoff > 0 && cumUnitsCutoff !== 0,
           impactAPF
         ),
       },
@@ -487,7 +487,7 @@ export function computeDashboardAnalytics({
         simulatedSales: cumSalesCutoff - impactPPF,
         notApplicable: false,
         status: getLeverStatus(
-          cumTicketsCutoff > 0 && cumSalesCutoff > 0,
+          cumTicketsCutoff > 0 && cumSalesCutoff !== 0,
           impactPPF
         ),
       },
@@ -625,7 +625,7 @@ export function computeDashboardAnalytics({
       const hasSensor = sTraffic > 0 || st.cia === '1';
       const compliance = ppto > 0 ? (sales / ppto) * 100 : 0;
       const debt = sales - ppto;
-      const isNewStore = sales > 0 && salesLY <= 0;
+      const isNewStore = sales !== 0 && salesLY <= 0;
       const isComparableYoY = salesLY > 0;
       const varSalesYoYStore =
         salesLY > 0 ? ((sales - salesLY) / salesLY) * 100 : null;
@@ -642,9 +642,9 @@ export function computeDashboardAnalytics({
           ? (sTickets - sTraffic * convTargetFrac) * sPPF
           : 0;
       const sImpactAPF =
-        tickets > 0 && units > 0 ? (units - tickets * apfTarget) * ppa : 0;
+        tickets > 0 && units !== 0 ? (units - tickets * apfTarget) * ppa : 0;
       const sImpactPPF =
-        tickets > 0 && sales > 0 ? sales - tickets * ppfTarget : 0;
+        tickets > 0 && sales !== 0 ? sales - tickets * ppfTarget : 0;
       const sImpactNet =
         sTraffic > 0
           ? sSales -
@@ -733,14 +733,14 @@ export function computeDashboardAnalytics({
       }
       const b = leadersMap[ld];
       b.storesCount += 1;
-      if (st.sales > 0) b.storesWithSales += 1;
+      if (st.sales !== 0) b.storesWithSales += 1;
       b.ppto += Number(st.ppto) || 0;
       b.sales += Number(st.sales) || 0;
       b.salesLY += Number(st.salesLY) || 0;
       if (st.salesLY > 0) {
         b.comparableStoresCount += 1;
         b.comparableSales += Number(st.sales) || 0;
-      } else if (st.sales > 0) {
+      } else if (st.sales !== 0) {
         b.newStoresCount += 1;
         b.newStoresSales += Number(st.sales) || 0;
       }
@@ -770,7 +770,7 @@ export function computeDashboardAnalytics({
       }))
       .sort((a, b) => b.ppto - a.ppto);
 
-    const storesWithSales = storesList.filter((s) => s.sales > 0);
+    const storesWithSales = storesList.filter((s) => s.sales !== 0);
     const bestSalesStore =
       storesWithSales.length > 0
         ? [...storesWithSales].sort((a, b) => b.sales - a.sales)[0]

@@ -412,14 +412,14 @@ function createEmptyGeoBucket(meta) {
 
 function accumulateStoreIntoBucket(b, st) {
   b.storesCount += 1;
-  if (st.sales > 0) b.storesWithSales += 1;
+  if (st.sales !== 0) b.storesWithSales += 1;
   b.ppto += Number(st.ppto) || 0;
   b.sales += Number(st.sales) || 0;
   b.salesLY += Number(st.salesLY) || 0;
   if (st.salesLY > 0) {
     b.comparableStoresCount += 1;
     b.comparableSales += Number(st.sales) || 0;
-  } else if (st.sales > 0) {
+  } else if (st.sales !== 0) {
     b.newStoresCount += 1;
     b.newStoresSales += Number(st.sales) || 0;
   }

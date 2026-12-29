@@ -12,6 +12,7 @@ import {
 import SortTh from '../../components/common/SortTh';
 import ScopeFilterBar from '../../components/layout/ScopeFilterBar';
 import ActivationComparisonCard from '../common/ActivationComparisonCard';
+import ExportImageButton from '../common/ExportImageButton';
 import { useDashboard } from '../../context/DashboardContext';
 
 export default function ResumenTab() {
@@ -74,15 +75,24 @@ export default function ResumenTab() {
 
             {/* RESUMEN CONSOLIDADO POR LÍDER (EN VISTA NACIONAL) */}
             {isGroupedByLeader && (
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex flex-wrap items-center justify-between gap-1">
+              <div
+                data-export-card="1"
+                className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+              >
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex flex-wrap items-center justify-between gap-2">
                   <span>
                     RESUMEN POR LÍDER / ZONA ({analytics.leadersSummary.length} LÍDERES ·{' '}
                     {dateRangeLabel})
                   </span>
-                  <span className="text-[11px] font-normal text-sky-300">
-                    Clic en un líder para filtrar sus tiendas
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">
+                      Clic en un líder para filtrar sus tiendas
+                    </span>
+                    <ExportImageButton
+                      filename={`resumen-lideres-${activeScopeLabel}`}
+                      variant="dark"
+                    />
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs border-collapse">
@@ -117,7 +127,11 @@ export default function ResumenTab() {
                           <td className="py-2.5 px-2.5 text-right text-slate-950 whitespace-nowrap">
                             {fmtCOP(ld.ppto)}
                           </td>
-                          <td className="py-2.5 px-2.5 text-right font-extrabold text-slate-950 whitespace-nowrap">
+                          <td
+                            className={`py-2.5 px-2.5 text-right font-extrabold whitespace-nowrap ${
+                              ld.sales < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                            }`}
+                          >
                             {fmtCOP(ld.sales)}
                           </td>
                           <td className="py-2.5 px-2.5 text-right font-bold text-slate-950">
@@ -170,9 +184,16 @@ export default function ResumenTab() {
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  CORTE Y ACUMULADO ({dateRangeLabel} · {activeScopeLabel})
+              <div
+                data-export-card="1"
+                className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+              >
+                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between gap-2">
+                  <span>CORTE Y ACUMULADO ({dateRangeLabel} · {activeScopeLabel})</span>
+                  <ExportImageButton
+                    filename={`corte-acumulado-${activeScopeLabel}`}
+                    variant="light"
+                  />
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -180,7 +201,7 @@ export default function ResumenTab() {
                       {[
                         { label: 'Ppto total del mes ($)', val: fmtCOP(analytics.monthPpto), cls: 'text-slate-950' },
                         { label: `Ppto rango (${dateRangeLabel}) ($)`, val: fmtCOP(analytics.cumPptoCutoff), cls: 'text-slate-950' },
-                        { label: `Venta rango (${dateRangeLabel}) ($)`, val: fmtCOP(analytics.cumSalesCutoff), cls: 'text-slate-950' },
+                        { label: `Venta rango (${dateRangeLabel}) ($)`, val: fmtCOP(analytics.cumSalesCutoff), cls: analytics.cumSalesCutoff < 0 ? 'text-[#E11D48]' : 'text-slate-950' },
                         { label: '% Cumplimiento en rango', val: fmtPct(analytics.cumCompliance, 1), cls: 'text-slate-950' },
                         {
                           label: 'Deuda (−) / Colchón (+) en rango ($)',
@@ -188,7 +209,7 @@ export default function ResumenTab() {
                           cls: getSignedTextColor(analytics.cumDebt),
                         },
                         { label: 'Ppto del día final ($)', val: fmtCOP(analytics.cutoffRow?.ppto || 0), cls: 'text-slate-950' },
-                        { label: 'Venta del día final ($)', val: fmtCOP(analytics.cutoffRow?.sales || 0), cls: 'text-slate-950' },
+                        { label: 'Venta del día final ($)', val: fmtCOP(analytics.cutoffRow?.sales || 0), cls: (analytics.cutoffRow?.sales || 0) < 0 ? 'text-[#E11D48]' : 'text-slate-950' },
                         { label: 'Unidades en rango', val: fmtInt(analytics.cumUnitsCutoff), cls: 'text-slate-950' },
                         { label: 'Facturas en rango', val: fmtInt(analytics.cumTicketsCutoff), cls: 'text-slate-950' },
                         {
@@ -228,9 +249,16 @@ export default function ResumenTab() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  ESTE AÑO VS AÑO PASADO ({dateRangeLabel})
+              <div
+                data-export-card="1"
+                className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+              >
+                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between gap-2">
+                  <span>ESTE AÑO VS AÑO PASADO ({dateRangeLabel})</span>
+                  <ExportImageButton
+                    filename={`comparativo-anual-${activeScopeLabel}`}
+                    variant="light"
+                  />
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -333,10 +361,19 @@ export default function ResumenTab() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
+              <div
+                data-export-card="1"
+                className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+              >
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between gap-2">
                   <span>RESUMEN POR SEMANA ({dateRangeLabel})</span>
-                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Cierre en domingo</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Cierre en domingo</span>
+                    <ExportImageButton
+                      filename={`resumen-semanal-${activeScopeLabel}`}
+                      variant="dark"
+                    />
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -366,10 +403,19 @@ export default function ResumenTab() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
+              <div
+                data-export-card="1"
+                className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+              >
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between gap-2">
                   <span>RESUMEN POR ACTIVACIÓN / EVENTO ({dateRangeLabel})</span>
-                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
+                    <ExportImageButton
+                      filename={`resumen-activaciones-${activeScopeLabel}`}
+                      variant="dark"
+                    />
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -408,9 +454,16 @@ export default function ResumenTab() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase">
-                  RESUMEN POR QUINCENA ({dateRangeLabel})
+              <div
+                data-export-card="1"
+                className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+              >
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between gap-2">
+                  <span>RESUMEN POR QUINCENA ({dateRangeLabel})</span>
+                  <ExportImageButton
+                    filename={`resumen-quincenas-${activeScopeLabel}`}
+                    variant="dark"
+                  />
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -436,10 +489,19 @@ export default function ResumenTab() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
+              <div
+                data-export-card="1"
+                className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+              >
+                <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between gap-2">
                   <span>RESUMEN POR DÍA DE LA SEMANA ({dateRangeLabel})</span>
-                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Festivos Colombia</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Festivos Colombia</span>
+                    <ExportImageButton
+                      filename={`resumen-dia-semana-${activeScopeLabel}`}
+                      variant="dark"
+                    />
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">

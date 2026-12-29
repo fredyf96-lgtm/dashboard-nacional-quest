@@ -412,13 +412,13 @@ export default function App() {
     const row = arr[quickDay - 1];
     if (row) {
       setQuickOperated(row.operated);
-      setQuickSales(row.sales > 0 ? String(row.sales) : '');
-      setQuickUnits(row.units > 0 ? String(row.units) : '');
-      setQuickTickets(row.tickets > 0 ? String(row.tickets) : '');
+      setQuickSales(row.sales !== 0 ? String(row.sales) : '');
+      setQuickUnits(row.units !== 0 ? String(row.units) : '');
+      setQuickTickets(row.tickets !== 0 ? String(row.tickets) : '');
       setQuickTraffic(row.traffic > 0 ? String(row.traffic) : '');
-      setQuickSalesLY(row.salesLY > 0 ? String(row.salesLY) : '');
-      setQuickUnitsLY(row.unitsLY > 0 ? String(row.unitsLY) : '');
-      setQuickTicketsLY(row.ticketsLY > 0 ? String(row.ticketsLY) : '');
+      setQuickSalesLY(row.salesLY !== 0 ? String(row.salesLY) : '');
+      setQuickUnitsLY(row.unitsLY !== 0 ? String(row.unitsLY) : '');
+      setQuickTicketsLY(row.ticketsLY !== 0 ? String(row.ticketsLY) : '');
       setQuickTrafficLY(row.trafficLY > 0 ? String(row.trafficLY) : '');
     }
   }, [quickStore, quickDay, records]);
@@ -952,7 +952,7 @@ export default function App() {
               if (row.day !== targetDay) return row;
               return {
                 ...row,
-                operated: entry.sales > 0 || entry.tickets > 0 ? true : row.operated,
+                operated: entry.sales !== 0 || entry.tickets !== 0 ? true : row.operated,
                 sales: entry.sales,
                 units: entry.units,
                 tickets: entry.tickets,
@@ -1006,7 +1006,7 @@ export default function App() {
                 updated = {
                   ...updated,
                   operated:
-                    entry.current.traffic > 0 || entry.current.sales > 0
+                    entry.current.traffic > 0 || entry.current.sales !== 0
                       ? true
                       : updated.operated,
                   traffic: entry.current.traffic,
@@ -1133,6 +1133,8 @@ export default function App() {
 
     // 4. MATRIZ MENSUAL
     if (!bulkPreview?.ok) return;
+    const isNonNegMatrixField =
+      bulkField === 'ppto' || bulkField === 'traffic' || bulkField === 'trafficLY';
     setRecords((prev) => {
       const nextStores = { ...prev.stores };
       Object.entries(bulkPreview.updatesByStore).forEach(([storeId, daysMap]) => {
@@ -1142,12 +1144,14 @@ export default function App() {
             .stores[storeId];
         nextStores[storeId] = currentArr.map((row) => {
           if (daysMap[row.day] !== undefined) {
+            const rawVal = daysMap[row.day];
+            const finalVal = isNonNegMatrixField ? Math.max(0, rawVal) : rawVal;
             return {
               ...row,
-              ...(bulkField === 'sales' && daysMap[row.day] > 0
+              ...(bulkField === 'sales' && finalVal !== 0
                 ? { operated: true }
                 : {}),
-              [bulkField]: daysMap[row.day],
+              [bulkField]: finalVal,
             };
           }
           return row;
@@ -1749,6 +1753,8 @@ export default function App() {
   // HANDLERS DE EDICIÓN (PROTEGIDOS POR CANDADO PIN)
   // ============================================================================
 
+  const NON_NEGATIVE_FIELDS = new Set(['ppto', 'traffic', 'trafficLY']);
+
   const handleStoreCellEdit = (storeId, dayIdx, field, value) => {
     if (!isAdminUnlocked) {
       requireAdmin(() => {});
@@ -1756,10 +1762,15 @@ export default function App() {
     }
     setRecords((prev) => {
       const copy = [...(prev.stores[storeId] || [])];
+      const numVal = Number(value) || 0;
       copy[dayIdx] = {
         ...copy[dayIdx],
         [field]:
-          field === 'operated' ? Boolean(value) : Math.max(0, Number(value) || 0),
+          field === 'operated'
+            ? Boolean(value)
+            : NON_NEGATIVE_FIELDS.has(field)
+            ? Math.max(0, numVal)
+            : numVal,
       };
       return {
         ...prev,
@@ -1782,13 +1793,13 @@ export default function App() {
       copy[quickDay - 1] = {
         ...copy[quickDay - 1],
         operated: quickOperated,
-        sales: Math.max(0, Number(quickSales) || 0),
-        units: Math.max(0, Number(quickUnits) || 0),
-        tickets: Math.max(0, Number(quickTickets) || 0),
+        sales: Number(quickSales) || 0,
+        units: Number(quickUnits) || 0,
+        tickets: Number(quickTickets) || 0,
         traffic: Math.max(0, Number(quickTraffic) || 0),
-        salesLY: Math.max(0, Number(quickSalesLY) || 0),
-        unitsLY: Math.max(0, Number(quickUnitsLY) || 0),
-        ticketsLY: Math.max(0, Number(quickTicketsLY) || 0),
+        salesLY: Number(quickSalesLY) || 0,
+        unitsLY: Number(quickUnitsLY) || 0,
+        ticketsLY: Number(quickTicketsLY) || 0,
         trafficLY: Math.max(0, Number(quickTrafficLY) || 0),
       };
       return {

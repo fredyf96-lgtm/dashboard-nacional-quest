@@ -10,6 +10,7 @@ import {
 import SortTh from '../../components/common/SortTh';
 import ScopeFilterBar from '../../components/layout/ScopeFilterBar';
 import ActivationComparisonCard from '../common/ActivationComparisonCard';
+import ExportImageButton from '../common/ExportImageButton';
 import { useDashboard } from '../../context/DashboardContext';
 
 export default function PerdidaTab() {
@@ -19,6 +20,7 @@ export default function PerdidaTab() {
     handleCutoffDayChange,
     analytics,
     dateRangeLabel,
+    activeScopeLabel,
     activeStoreTitleSuffix,
     leversDetailSort,
     dailyLostSort,
@@ -137,9 +139,16 @@ export default function PerdidaTab() {
                 </div>
               </div>
 
-              <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase">
-                  VENTA PERDIDA (−) / A FAVOR (+) REAL · ({dateRangeLabel})
+              <div
+                data-export-card="1"
+                className="lg:col-span-8 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+              >
+                <div className="bg-slate-200/80 text-[#0F172A] px-4 py-2.5 font-extrabold text-xs uppercase flex items-center justify-between gap-2">
+                  <span>VENTA PERDIDA (−) / A FAVOR (+) REAL · ({dateRangeLabel})</span>
+                  <ExportImageButton
+                    filename={`palancas-venta-perdida-${activeScopeLabel}`}
+                    variant="light"
+                  />
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs sm:text-sm border-collapse">
@@ -224,12 +233,21 @@ export default function PerdidaTab() {
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-              <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex justify-between">
+            <div
+              data-export-card="1"
+              className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+            >
+              <div className="bg-[#0F172A] text-white px-4 py-2.5 font-extrabold text-xs uppercase flex flex-wrap items-center justify-between gap-2">
                 <span>
                   DETALLE DIARIO DE VENTA PERDIDA REAL ({dailyLostSort.sortedRows.length} DÍAS · {dateRangeLabel})
                 </span>
-                <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-normal text-sky-300 hidden sm:inline">Clic para ordenar</span>
+                  <ExportImageButton
+                    filename={`detalle-diario-venta-perdida-${activeScopeLabel}`}
+                    variant="dark"
+                  />
+                </div>
               </div>
               <div className="overflow-x-auto max-h-[520px]">
                 <table className="w-full text-xs border-collapse">

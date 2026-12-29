@@ -157,7 +157,7 @@ export function createAnalystEngine({
         conversion: sensorTraffic > 0 ? (sensorTickets / sensorTraffic) * 100 : 0,
         apf: tickets > 0 ? units / tickets : 0,
         ppf: tickets > 0 ? sales / tickets : 0,
-        hasData: sales > 0 || tickets > 0,
+        hasData: sales !== 0 || tickets !== 0,
       };
     });
 
@@ -244,7 +244,7 @@ export function createAnalystEngine({
       };
     }
 
-    const daysWithSales = series.filter((d) => d.sales > 0);
+    const daysWithSales = series.filter((d) => d.sales !== 0);
     if (daysWithSales.length === 0) {
       return {
         title: `Historia de ${activeMonthName} · ${label}`,
@@ -1080,7 +1080,7 @@ export function createAnalystEngine({
   // ==========================================================================
 
   const buildStorePickerMsg = (targetTopic, introText) => {
-    const withPptoOrSales = scopedStores.filter((s) => s.ppto > 0 || s.sales > 0);
+    const withPptoOrSales = scopedStores.filter((s) => s.ppto > 0 || s.sales !== 0);
     const pool = withPptoOrSales.length > 0 ? withPptoOrSales : scopedStores;
     const sorted = [...pool].sort((a, b) => a.debt - b.debt);
     const isLarge = sorted.length > 14;
@@ -1942,7 +1942,7 @@ export function createAnalystEngine({
   const buildActivacionesMsg = () => {
     const { con, sin, deltas } = analytics.activationComparison;
     const actsOnly = analytics.eventSummary
-      .filter((e) => e.isActivation && e.sales > 0)
+      .filter((e) => e.isActivation && e.sales !== 0)
       .sort((a, b) => b.compliance - a.compliance);
 
     return {

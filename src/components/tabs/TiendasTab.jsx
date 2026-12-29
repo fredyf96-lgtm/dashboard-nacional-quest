@@ -16,6 +16,7 @@ import {
 import SortTh from '../../components/common/SortTh';
 import ScopeFilterBar from '../../components/layout/ScopeFilterBar';
 import ActivationComparisonCard from '../common/ActivationComparisonCard';
+import ExportImageButton from '../common/ExportImageButton';
 import { useDashboard } from '../../context/DashboardContext';
 
 export default function TiendasTab() {
@@ -69,14 +70,23 @@ export default function TiendasTab() {
   return (
     <>
           <div className="space-y-4 sm:space-y-5">
-            <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <div
+              data-export-card="1"
+              className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+            >
               <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm sm:text-base font-extrabold uppercase">
                   RESUMEN COMPARATIVO POR TIENDA · {activeScopeLabel} ({dateRangeLabel})
                 </h2>
-                <span className="text-[11px] sm:text-xs text-sky-300 font-semibold">
-                  {getActivationFilterLabel()} · Clic en columna para ordenar
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] sm:text-xs text-sky-300 font-semibold hidden sm:inline">
+                    {getActivationFilterLabel()} · Clic en columna para ordenar
+                  </span>
+                  <ExportImageButton
+                    filename={`comparativo-tiendas-${activeScopeLabel}`}
+                    variant="dark"
+                  />
+                </div>
               </div>
 
               <ScopeFilterBar />
@@ -120,7 +130,11 @@ export default function TiendasTab() {
                         <td className="py-2.5 px-2 text-right text-slate-950 whitespace-nowrap">
                           {fmtCOP(s.ppto)}
                         </td>
-                        <td className="py-2.5 px-2 text-right font-extrabold text-slate-950 whitespace-nowrap">
+                        <td
+                          className={`py-2.5 px-2 text-right font-extrabold whitespace-nowrap ${
+                            s.sales < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                          }`}
+                        >
                           {fmtCOP(s.sales)}
                         </td>
                         <td className="py-2.5 px-2 text-right font-bold text-slate-950">
@@ -276,11 +290,12 @@ export default function TiendasTab() {
                   <label className="block text-[11px] font-bold text-slate-950 mb-1">Venta ($)</label>
                   <input
                     type="number"
-                    min="0"
                     value={quickSales}
                     onChange={(e) => setQuickSales(e.target.value)}
                     placeholder="0"
-                    className="w-full px-2.5 py-2 bg-sky-50/60 border border-sky-200 rounded-lg text-xs font-bold text-right text-slate-950"
+                    className={`w-full px-2.5 py-2 bg-sky-50/60 border border-sky-200 rounded-lg text-xs font-bold text-right ${
+                      Number(quickSales) < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                    }`}
                   />
                 </div>
 
@@ -288,7 +303,6 @@ export default function TiendasTab() {
                   <label className="block text-[11px] font-bold text-slate-950 mb-1">Unidades</label>
                   <input
                     type="number"
-                    min="0"
                     value={quickUnits}
                     onChange={(e) => setQuickUnits(e.target.value)}
                     placeholder="0"
@@ -300,7 +314,6 @@ export default function TiendasTab() {
                   <label className="block text-[11px] font-bold text-slate-950 mb-1">Facturas</label>
                   <input
                     type="number"
-                    min="0"
                     value={quickTickets}
                     onChange={(e) => setQuickTickets(e.target.value)}
                     placeholder="0"
@@ -326,11 +339,12 @@ export default function TiendasTab() {
                   <label className="block text-[11px] font-bold text-slate-950 mb-1">Venta LY ($)</label>
                   <input
                     type="number"
-                    min="0"
                     value={quickSalesLY}
                     onChange={(e) => setQuickSalesLY(e.target.value)}
                     placeholder="0"
-                    className="w-full px-2.5 py-2 bg-indigo-50/60 border border-indigo-200 rounded-lg text-xs font-bold text-right text-slate-950"
+                    className={`w-full px-2.5 py-2 bg-indigo-50/60 border border-indigo-200 rounded-lg text-xs font-bold text-right ${
+                      Number(quickSalesLY) < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                    }`}
                   />
                 </div>
 
@@ -338,7 +352,6 @@ export default function TiendasTab() {
                   <label className="block text-[11px] font-bold text-slate-950 mb-1">Unds LY</label>
                   <input
                     type="number"
-                    min="0"
                     value={quickUnitsLY}
                     onChange={(e) => setQuickUnitsLY(e.target.value)}
                     placeholder="0"
@@ -350,7 +363,6 @@ export default function TiendasTab() {
                   <label className="block text-[11px] font-bold text-slate-950 mb-1">Fact. LY</label>
                   <input
                     type="number"
-                    min="0"
                     value={quickTicketsLY}
                     onChange={(e) => setQuickTicketsLY(e.target.value)}
                     placeholder="0"
@@ -487,40 +499,43 @@ export default function TiendasTab() {
                         <td className="py-1.5 px-1.5 text-right bg-sky-50/40">
                           <input
                             type="number"
-                            min="0"
                             readOnly={!isAdminUnlocked}
                             value={row.sales || ''}
                             placeholder="0"
                             onChange={(e) =>
                               handleStoreCellEdit(row.storeId, row.idx, 'sales', e.target.value)
                             }
-                            className="w-24 text-right px-1.5 py-0.5 bg-sky-50/60 border border-sky-200 rounded font-extrabold text-slate-950"
+                            className={`w-24 text-right px-1.5 py-0.5 bg-sky-50/60 border border-sky-200 rounded font-extrabold ${
+                              row.sales < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                            }`}
                           />
                         </td>
                         <td className="py-1.5 px-1.5 text-right bg-sky-50/40">
                           <input
                             type="number"
-                            min="0"
                             readOnly={!isAdminUnlocked}
                             value={row.units || ''}
                             placeholder="0"
                             onChange={(e) =>
                               handleStoreCellEdit(row.storeId, row.idx, 'units', e.target.value)
                             }
-                            className="w-16 text-right px-1.5 py-0.5 bg-sky-50/60 border border-sky-200 rounded font-bold text-slate-950"
+                            className={`w-16 text-right px-1.5 py-0.5 bg-sky-50/60 border border-sky-200 rounded font-bold ${
+                              row.units < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                            }`}
                           />
                         </td>
                         <td className="py-1.5 px-1.5 text-right bg-sky-50/40">
                           <input
                             type="number"
-                            min="0"
                             readOnly={!isAdminUnlocked}
                             value={row.tickets || ''}
                             placeholder="0"
                             onChange={(e) =>
                               handleStoreCellEdit(row.storeId, row.idx, 'tickets', e.target.value)
                             }
-                            className="w-16 text-right px-1.5 py-0.5 bg-sky-50/60 border border-sky-200 rounded font-bold text-slate-950"
+                            className={`w-16 text-right px-1.5 py-0.5 bg-sky-50/60 border border-sky-200 rounded font-bold ${
+                              row.tickets < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                            }`}
                           />
                         </td>
                         <td className="py-1.5 px-1.5 text-right bg-sky-50/40">
@@ -539,14 +554,15 @@ export default function TiendasTab() {
                         <td className="py-1.5 px-1.5 text-right bg-indigo-50/40">
                           <input
                             type="number"
-                            min="0"
                             readOnly={!isAdminUnlocked}
                             value={row.salesLY || ''}
                             placeholder="0"
                             onChange={(e) =>
                               handleStoreCellEdit(row.storeId, row.idx, 'salesLY', e.target.value)
                             }
-                            className="w-24 text-right px-1.5 py-0.5 bg-indigo-50/60 border border-indigo-200 rounded font-bold text-slate-950"
+                            className={`w-24 text-right px-1.5 py-0.5 bg-indigo-50/60 border border-indigo-200 rounded font-bold ${
+                              row.salesLY < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                            }`}
                           />
                         </td>
                         <td className="py-1.5 px-2 text-right font-bold text-slate-950">{fmtPct(row.comp, 1)}</td>
