@@ -86,8 +86,41 @@ import CapturaTab from './components/tabs/CapturaTab';
 import TiendasTab from './components/tabs/TiendasTab';
 import PerdidaTab from './components/tabs/PerdidaTab';
 import ParametrosTab from './components/tabs/ParametrosTab';
+import DomainAccessGate from './components/common/DomainAccessGate';
+import LiveViewersBadge from './components/common/LiveViewersBadge';
+import { useLivePresence } from './hooks/useLivePresence';
+import {
+  getStoredViewerEmail,
+  saveViewerEmail,
+  clearViewerEmail,
+} from './utils/viewerAccess';
 
 export default function App() {
+  const [viewerEmail, setViewerEmail] = useState(() => getStoredViewerEmail());
+
+  const handleGrantAccess = useCallback((validEmail) => {
+    const saved = saveViewerEmail(validEmail);
+    if (saved) setViewerEmail(saved);
+  }, []);
+
+  const handleChangeViewerEmail = useCallback(() => {
+    clearViewerEmail();
+    setViewerEmail('');
+  }, []);
+
+  if (!viewerEmail) {
+    return <DomainAccessGate onGrantAccess={handleGrantAccess} />;
+  }
+
+  return (
+    <DashboardWorkspace
+      viewerEmail={viewerEmail}
+      onChangeViewerEmail={handleChangeViewerEmail}
+    />
+  );
+}
+
+function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
   const isMobile = useIsMobile(768);
 
   const [config, setConfig] = useState(() => {
@@ -240,6 +273,11 @@ export default function App() {
 
   // Navegación y filtros en cascada (Líder -> Canal/Cia -> Tienda -> Activaciones -> Fechas)
   const [activeTab, setActiveTab] = useState('dashboard');
+  const livePresence = useLivePresence({
+    viewerEmail,
+    activeTab,
+    enabled: Boolean(viewerEmail),
+  });
   const [startDay, setStartDay] = useState(1);
   const [cutoffDay, setCutoffDay] = useState(21);
   const [leaderFilter, setLeaderFilter] = useState('ALL');
@@ -2332,6 +2370,15 @@ export default function App() {
                 </span>
                 <RefreshCw className="hidden sm:inline w-3 h-3 opacity-70" />
               </button>
+
+              <LiveViewersBadge
+                activeCount={livePresence.activeCount}
+                uniqueEmailsCount={livePresence.uniqueEmailsCount}
+                viewers={livePresence.viewers}
+                currentSessionId={livePresence.currentSessionId}
+                viewerEmail={viewerEmail}
+                onChangeEmail={onChangeViewerEmail}
+              />
             </div>
 
             {/* DERECHA: CANDADO PIN + CARGUE EXCEL + LIMPIAR + CARPETA */}
