@@ -185,12 +185,16 @@ describe('Parsers de Excel', () => {
     const tsv = [
       'Agrupar por\tPpto (Año actual)\tVenta (Año actual)\tVenta (Año anterior)\tUnidades Año Actual\tUnidades Año Anterior\tFacturas Año Actual\tFacturas Año Anterior',
       'N16 - Carpa Quest Pasto - CC Outlet Ú..\t$ 0\t$ 3.920.679\t$ 0\t45\t0\t22\t0',
+      'N15 - TIENDA MOVIL CANDELARIA\t$ 0\t$ 1.850.000\t$ 0\t20\t0\t11\t0',
     ].join('\n');
     const result = parseDailySalesReportFromExcel(tsv, STORES_CATALOG);
     expect(result.ok).toBe(true);
     expect(result.updatesByStore.N016.sales).toBe(3920679);
     expect(result.updatesByStore.N016.units).toBe(45);
     expect(result.updatesByStore.N016.tickets).toBe(22);
+    expect(result.updatesByStore.N015.sales).toBe(1850000);
+    expect(result.updatesByStore.N015.units).toBe(20);
+    expect(result.updatesByStore.N015.tickets).toBe(11);
   });
 
   it('parsea matriz mensual de tiendas por día', () => {
