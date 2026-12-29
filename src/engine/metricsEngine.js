@@ -24,7 +24,8 @@ export function computeDashboardAnalytics({
   activeCatalogStores,
   daysCount,
 }) {
-    const convTargetFrac = (Number(config.targetConversion) || 20) / 100;
+    const convTargetPct = Number(config.targetConversion) || 20;
+    const convTargetFrac = convTargetPct / 100;
     const apfTarget = Number(config.targetAPF) || 2.1;
     const ppfTarget = Number(config.targetPPF) || 185000;
     const ppaTarget = apfTarget > 0 ? ppfTarget / apfTarget : 90000;
@@ -36,10 +37,7 @@ export function computeDashboardAnalytics({
       (s) => s.id
     );
 
-    let cumPpto = 0;
-    let cumSales = 0;
-
-    const dailyAll = Array.from({ length: daysCount }, (_, idx) => {
+    const dayMetaList = Array.from({ length: daysCount }, (_, idx) => {
       const day = idx + 1;
       const meta = getDayMetadata(
         day,
@@ -48,7 +46,31 @@ export function computeDashboardAnalytics({
         config.holidays,
         eventsMap
       );
-      const matchesFilter = matchesEventFilter(meta, activationFilter);
+      return {
+        ...meta,
+        matchesFilter: matchesEventFilter(meta, activationFilter),
+      };
+    });
+
+    // Tiendas comparables (con base LY en el rango activo) para variaciones diarias consistentes con el acumulado
+    const comparableStoreIdSet = new Set();
+    activeStores.forEach((st) => {
+      const rows = records.stores[st.id] || [];
+      let stSalesLY = 0;
+      for (let idx = effectiveStartDay - 1; idx < effectiveCutoffDay; idx++) {
+        const r = rows[idx];
+        if (!r || !dayMetaList[idx]?.matchesFilter) continue;
+        stSalesLY += Number(r.salesLY) || 0;
+      }
+      if (stSalesLY > 0) comparableStoreIdSet.add(st.id);
+    });
+
+    let cumPpto = 0;
+    let cumSales = 0;
+
+    const dailyAll = dayMetaList.map((meta, idx) => {
+      const day = meta.day;
+      const matchesFilter = meta.matchesFilter;
 
       let ppto = 0;
       let sales = 0;
@@ -59,6 +81,14 @@ export function computeDashboardAnalytics({
       let unitsLY = 0;
       let ticketsLY = 0;
       let trafficLY = 0;
+
+      let comparableSales = 0;
+      let comparableUnits = 0;
+      let comparableTickets = 0;
+      let comparableSensorTickets = 0;
+      let comparableSensorTraffic = 0;
+      let lySensorTickets = 0;
+      let lySensorTraffic = 0;
 
       let sensorSales = 0;
       let sensorTickets = 0;
@@ -89,6 +119,20 @@ export function computeDashboardAnalytics({
         ticketsLY += rTicketsLY;
         trafficLY += rTrafficLY;
 
+        if (comparableStoreIdSet.has(st.id)) {
+          comparableSales += rSales;
+          comparableUnits += rUnits;
+          comparableTickets += rTickets;
+          if (rTraffic > 0) {
+            comparableSensorTickets += rTickets;
+            comparableSensorTraffic += rTraffic;
+          }
+          if (rTrafficLY > 0) {
+            lySensorTickets += rTicketsLY;
+            lySensorTraffic += rTrafficLY;
+          }
+        }
+
         // La conversión se calcula únicamente sobre tiendas/días que reportan Entradas > 0
         if (rTraffic > 0) {
           sensorSales += rSales;
@@ -116,6 +160,40 @@ export function computeDashboardAnalytics({
       const ppf = tickets > 0 ? sales / tickets : 0;
       const ppa = units > 0 ? sales / units : 0;
       const sensorPPF = sensorTickets > 0 ? sensorSales / sensorTickets : ppf;
+
+      const compAPF = comparableTickets > 0 ? comparableUnits / comparableTickets : apf;
+      const compPPF = comparableTickets > 0 ? comparableSales / comparableTickets : ppf;
+      const compConv =
+        comparableSensorTraffic > 0
+          ? (comparableSensorTickets / comparableSensorTraffic) * 100
+          : conversion;
+
+      const apfLY = ticketsLY > 0 && unitsLY > 0 ? unitsLY / ticketsLY : null;
+      const ppfLY = ticketsLY > 0 && salesLY > 0 ? salesLY / ticketsLY : null;
+      const convLY =
+        lySensorTraffic > 0 && lySensorTickets > 0
+          ? (lySensorTickets / lySensorTraffic) * 100
+          : null;
+
+      const varSalesYoY =
+        salesLY > 0 ? ((comparableSales - salesLY) / salesLY) * 100 : null;
+      const varAPFYoY =
+        apfLY !== null && comparableTickets > 0
+          ? ((compAPF - apfLY) / apfLY) * 100
+          : null;
+      const varPPFYoY =
+        ppfLY !== null && comparableTickets > 0
+          ? ((compPPF - ppfLY) / ppfLY) * 100
+          : null;
+      const varConvPP =
+        convLY !== null && sensorTraffic > 0 ? compConv - convLY : null;
+
+      const varConvVsMetaPP =
+        sensorTraffic > 0 ? conversion - convTargetPct : null;
+      const varAPFVsMetaPct =
+        tickets > 0 && apfTarget > 0 ? ((apf - apfTarget) / apfTarget) * 100 : null;
+      const varPPFVsMetaPct =
+        tickets > 0 && ppfTarget > 0 ? ((ppf - ppfTarget) / ppfTarget) * 100 : null;
 
       const hasData = sales !== 0 || tickets !== 0 || traffic > 0;
       const lostConv =
@@ -151,6 +229,17 @@ export function computeDashboardAnalytics({
         unitsLY,
         ticketsLY,
         trafficLY,
+        comparableSales,
+        apfLY,
+        ppfLY,
+        convLY,
+        varSalesYoY,
+        varAPFYoY,
+        varPPFYoY,
+        varConvPP,
+        varConvVsMetaPP,
+        varAPFVsMetaPct,
+        varPPFVsMetaPct,
         sensorSales,
         sensorTickets,
         sensorTraffic,
