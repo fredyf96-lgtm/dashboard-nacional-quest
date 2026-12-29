@@ -285,7 +285,9 @@ export default function RegionesTab() {
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* BARRA DE FILTROS GLOBALES (LÍDER, CANAL, TIENDA, ACTIVACIONES, FECHAS) */}
-      <ScopeFilterBar />
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+        <ScopeFilterBar standalone />
+      </div>
 
       {/* ENCABEZADO + SELECTOR DINÁMICO DE INDICADOR + FILTRO POR CIUDAD Y REGIÓN */}
       <div className="bg-[#0F172A] text-white px-3.5 sm:px-5 py-3.5 rounded-xl shadow-xs space-y-3">
