@@ -5,9 +5,9 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import {
-  getShortLeaderName,
   getDayMetadata,
 } from '../../data';
+import { isFilterActive } from '../../utils/multiFilter';
 import { useDashboard } from '../../context/DashboardContext';
 
 export default function ClearDataModal() {
@@ -15,6 +15,7 @@ export default function ClearDataModal() {
     daysCount,
     activeMonthName,
     activeMonthShort,
+    activeLeaderTitle,
     visibleStores,
     getClearSummaryText,
     handleExecuteClearSales,
@@ -96,8 +97,8 @@ export default function ClearDataModal() {
                           className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-bold text-slate-950 cursor-pointer"
                         >
                           <option value="ALL">
-                            {leaderFilter !== 'ALL'
-                              ? `Todas las tiendas de ${getShortLeaderName(leaderFilter)} (${visibleStores.length})`
+                            {isFilterActive(leaderFilter)
+                              ? `Todas las tiendas de ${activeLeaderTitle} (${visibleStores.length})`
                               : `Todas las tiendas visibles (${visibleStores.length})`}
                           </option>
                           {visibleStores.map((st) => (

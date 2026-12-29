@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   FileUp,
   Zap,
@@ -6,12 +6,16 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  CLOSED_STORES_LEADER,
   fmtPct,
+  getShortLeaderName,
 } from '../../data';
 import {
   getSignedTextColor,
 } from '../../utils/chartHelpers';
+import { formatMultiFilterSummary } from '../../utils/multiFilter';
 import SortTh from '../../components/common/SortTh';
+import MultiSelectFilter from '../common/MultiSelectFilter';
 import { useDashboard } from '../../context/DashboardContext';
 
 export default function CapturaTab() {
@@ -38,6 +42,31 @@ export default function CapturaTab() {
     isAdminUnlocked,
     requireAdmin,
   } = useDashboard();
+
+  const leaderOptions = useMemo(() => {
+    const counts = {};
+    activeCatalogStores.forEach((s) => {
+      counts[s.leader] = (counts[s.leader] || 0) + 1;
+    });
+    return allLeadersList.map((ld) => ({
+      value: ld,
+      label: ld === CLOSED_STORES_LEADER ? `🔒 ${ld}` : ld,
+      sublabel: `${counts[ld] || 0} tiendas`,
+    }));
+  }, [allLeadersList, activeCatalogStores]);
+
+  const leaderSummary = useMemo(
+    () =>
+      formatMultiFilterSummary({
+        filter: leaderFilter,
+        allLabel: `Todos los Líderes (${activeCatalogStores.length} tiendas)`,
+        singularNoun: 'zona',
+        pluralNoun: 'zonas',
+        genderAllWord: 'Todos',
+        getItemLabel: (ld) => getShortLeaderName(ld),
+      }),
+    [leaderFilter, activeCatalogStores.length]
+  );
 
   return (
     <>
@@ -97,20 +126,16 @@ export default function CapturaTab() {
                 <span>LÍDER:</span>
               </div>
               <div className="md:col-span-4 bg-sky-50 px-3 py-1.5 flex items-center border-y md:border-y-0 md:border-x border-slate-200">
-                <select
+                <MultiSelectFilter
                   value={leaderFilter}
-                  onChange={(e) => setLeaderFilter(e.target.value)}
-                  className="w-full bg-transparent text-slate-950 font-extrabold text-xs sm:text-sm text-center focus:outline-none cursor-pointer"
-                >
-                  <option value="ALL">
-                    Todos los Líderes ({activeCatalogStores.length} tiendas)
-                  </option>
-                  {allLeadersList.map((ld) => (
-                    <option key={ld} value={ld}>
-                      {ld}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setLeaderFilter}
+                  options={leaderOptions}
+                  summaryText={leaderSummary}
+                  title="Filtrar Líder / Zona"
+                  searchPlaceholder="Buscar líder..."
+                  allWord="Todos"
+                  pluralNoun="zonas"
+                />
               </div>
 
               <div className="md:col-span-2 bg-[#0284C7] text-white px-3 sm:px-4 py-1.5 sm:py-2.5 flex items-center font-extrabold text-[11px] sm:text-xs uppercase tracking-wider">

@@ -95,6 +95,15 @@ import {
   saveViewerEmail,
   clearViewerEmail,
 } from './utils/viewerAccess';
+import {
+  ALL_FILTER,
+  normalizeMultiFilter,
+  matchesMultiFilter,
+  isFilterActive,
+  getSingleIncludedItem,
+  pruneMultiFilter,
+  formatMultiFilterSummary,
+} from './utils/multiFilter';
 
 export default function App() {
   const [viewerEmail, setViewerEmail] = useState(() => getStoredViewerEmail());
@@ -281,9 +290,17 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
   });
   const [startDay, setStartDay] = useState(1);
   const [cutoffDay, setCutoffDay] = useState(21);
-  const [leaderFilter, setLeaderFilter] = useState('ALL');
+  const [leaderFilter, setLeaderFilterState] = useState(ALL_FILTER);
   const [canalFilter, setCanalFilter] = useState('ALL');
-  const [storeFilter, setStoreFilter] = useState('ALL');
+  const [storeFilter, setStoreFilterState] = useState(ALL_FILTER);
+
+  const setLeaderFilter = useCallback((next) => {
+    setLeaderFilterState(normalizeMultiFilter(next));
+  }, []);
+
+  const setStoreFilter = useCallback((next) => {
+    setStoreFilterState(normalizeMultiFilter(next));
+  }, []);
   const [activationFilter, setActivationFilter] = useState('ALL');
   const [capturaStore, setCapturaStore] = useState(
     () => activeCatalogStores[0]?.id || 'Q129'
@@ -380,10 +397,10 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     }
   }, [bulkModalOpen, effectiveCutoffDay]);
 
-  // Tiendas filtradas por Líder + Canal/Cia
+  // Tiendas filtradas por Líder (selección múltiple o "Todos menos...") + Canal/Cia
   const visibleStores = useMemo(() => {
     return activeCatalogStores.filter((st) => {
-      if (leaderFilter !== 'ALL' && st.leader !== leaderFilter) return false;
+      if (!matchesMultiFilter(leaderFilter, st.leader)) return false;
       return matchesCanalFilter(st, canalFilter);
     });
   }, [activeCatalogStores, leaderFilter, canalFilter]);
@@ -422,9 +439,15 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
   }, [activationFilter, monthUniqueEvents]);
 
   useEffect(() => {
-    if (storeFilter !== 'ALL') {
-      const stillVisible = visibleStores.some((s) => s.id === storeFilter);
-      if (!stillVisible) setStoreFilter('ALL');
+    if (isFilterActive(storeFilter)) {
+      const visibleIdsSet = new Set(visibleStores.map((s) => s.id));
+      const pruned = pruneMultiFilter(storeFilter, visibleIdsSet);
+      if (
+        pruned.mode !== storeFilter.mode ||
+        pruned.items.length !== storeFilter.items.length
+      ) {
+        setStoreFilterState(pruned);
+      }
     }
     if (
       visibleStores.length > 0 &&
@@ -795,7 +818,12 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
 
     if (capturaStore === oldId) setCapturaStore(cleanNewId);
     if (quickStore === oldId) setQuickStore(cleanNewId);
-    if (storeFilter === oldId) setStoreFilter(cleanNewId);
+    if (storeFilter.items.includes(oldId)) {
+      setStoreFilter({
+        ...storeFilter,
+        items: storeFilter.items.map((id) => (id === oldId ? cleanNewId : id)),
+      });
+    }
     if (storeTabFilter === oldId) setStoreTabFilter(cleanNewId);
 
     setHasUnsavedParams(true);
@@ -1225,7 +1253,8 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
   const handleOpenClearModal = () => {
     setFilesMenuOpen(false);
     requireAdmin(() => {
-      setClearStoreId(storeFilter !== 'ALL' ? storeFilter : 'ALL');
+      const singleStore = getSingleIncludedItem(storeFilter);
+      setClearStoreId(singleStore || 'ALL');
       setClearDateMode('single');
       setClearSingleDay(effectiveCutoffDay);
       setClearRangeStart(effectiveStartDay);
@@ -1236,10 +1265,18 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
   };
 
   const getClearSummaryText = () => {
+    const leaderTxt = formatMultiFilterSummary({
+      filter: leaderFilter,
+      allLabel: 'Nacional',
+      singularNoun: 'zona',
+      pluralNoun: 'zonas',
+      genderAllWord: 'Todos',
+      getItemLabel: (ld) => getShortLeaderName(ld),
+    });
     const storeTxt =
       clearStoreId === 'ALL'
-        ? leaderFilter !== 'ALL'
-          ? `todas las tiendas de ${getShortLeaderName(leaderFilter)} (${visibleStores.length})`
+        ? isFilterActive(leaderFilter)
+          ? `todas las tiendas de ${leaderTxt} (${visibleStores.length})`
           : `TODAS las tiendas visibles (${visibleStores.length})`
         : config.storeNames?.[clearStoreId] || clearStoreId;
 
@@ -1495,11 +1532,10 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     ]
   );
 
-  // En vista Nacional (más de 1 líder visible y sin tienda fija) agrupamos gráficos de barras por Líder
+  // Agrupamos por Líder cuando hay más de 1 líder activo y no estamos enfocando un grupo pequeño de tiendas puntuales
   const isGroupedByLeader =
-    leaderFilter === 'ALL' &&
-    storeFilter === 'ALL' &&
-    analytics.leadersSummary.length > 1;
+    analytics.leadersSummary.length > 1 &&
+    (!isFilterActive(storeFilter) || analytics.activeStores.length > 18);
 
   // ============================================================================
   // GENERADORES DE MENSAJES WHATSAPP (EJECUTIVO TOP 3 + CADA TIENDA)
@@ -1521,22 +1557,40 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       : `del ${startDateFormatted} al ${cutoffDateFormatted}`;
 
   const activeCanalTitle = CANAL_LABELS[canalFilter] || canalFilter;
-  const activeLeaderTitle =
-    leaderFilter === 'ALL' ? 'Nacional' : getShortLeaderName(leaderFilter);
+  const activeLeaderTitle = formatMultiFilterSummary({
+    filter: leaderFilter,
+    allLabel: 'Nacional',
+    singularNoun: 'zona',
+    pluralNoun: 'zonas',
+    genderAllWord: 'Todos',
+    getItemLabel: (ld) => getShortLeaderName(ld),
+  });
 
-  const activeStoreTitleSuffix =
-    storeFilter !== 'ALL'
-      ? ` · ${config.storeNames[storeFilter] || storeFilter}`
-      : leaderFilter !== 'ALL'
-      ? ` · ${activeLeaderTitle}${canalFilter !== 'ALL' ? ` (${canalFilter})` : ''}`
-      : ` · ${activeCanalTitle}`;
+  const activeStoreSummary = formatMultiFilterSummary({
+    filter: storeFilter,
+    allLabel: 'Todas',
+    singularNoun: 'tienda',
+    pluralNoun: 'tiendas',
+    genderAllWord: 'Todas',
+    getItemLabel: (id) => config.storeNames[id] || id,
+  });
 
-  const activeScopeLabel =
-    storeFilter !== 'ALL'
-      ? config.storeNames[storeFilter] || storeFilter
-      : leaderFilter !== 'ALL'
-      ? `${activeLeaderTitle} (${visibleStores.length} tiendas)`
-      : `${activeCanalTitle} (${visibleStores.length} tiendas)`;
+  const hasLeaderFilter = isFilterActive(leaderFilter);
+  const hasStoreFilter = isFilterActive(storeFilter);
+
+  const activeStoreTitleSuffix = hasStoreFilter
+    ? ` · ${activeStoreSummary}`
+    : hasLeaderFilter
+    ? ` · ${activeLeaderTitle}${canalFilter !== 'ALL' ? ` (${canalFilter})` : ''}`
+    : ` · ${activeCanalTitle}`;
+
+  const activeScopeLabel = hasStoreFilter
+    ? getSingleIncludedItem(storeFilter)
+      ? activeStoreSummary
+      : `${activeStoreSummary} (${analytics.activeStores.length} tiendas)`
+    : hasLeaderFilter
+    ? `${activeLeaderTitle} (${analytics.activeStores.length} tiendas)`
+    : `${activeCanalTitle} (${analytics.activeStores.length} tiendas)`;
 
   const buildExecutiveWhatsAppMessage = () =>
     generateExecutiveWhatsAppMessage({
@@ -1876,9 +1930,9 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
   // ============================================================================
 
   const hasAnyScopeFilter =
-    leaderFilter !== 'ALL' ||
+    hasLeaderFilter ||
     canalFilter !== 'ALL' ||
-    storeFilter !== 'ALL' ||
+    hasStoreFilter ||
     activationFilter !== 'ALL';
 
   // ============================================================================
