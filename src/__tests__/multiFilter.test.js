@@ -8,6 +8,8 @@ import {
   formatMultiFilterSummary,
   pruneMultiFilter,
   isFilterActive,
+  getCheckedSetFromFilter,
+  buildFilterFromCheckedSet,
 } from '../utils/multiFilter';
 
 describe('Filtros múltiples y modo "Todos menos..." (multiFilter)', () => {
@@ -81,5 +83,29 @@ describe('Filtros múltiples y modo "Todos menos..." (multiFilter)', () => {
     expect(
       pruneMultiFilter({ mode: 'include', items: ['Q001', 'Q999'] }, new Set(['Q001', 'Q002']))
     ).toEqual({ mode: 'include', items: ['Q001'] });
+  });
+
+  it('funciona como filtro de Excel (lista única con Seleccionar todo)', () => {
+    expect(Array.from(getCheckedSetFromFilter(leaders, ALL_FILTER))).toEqual(leaders);
+
+    // Desmarcar 1 de 4 -> automáticamente queda como "Todos menos ese" (exclude)
+    const minusOne = new Set(['LIDER A', 'LIDER B', 'LIDER C']);
+    expect(buildFilterFromCheckedSet(minusOne, leaders)).toEqual({
+      mode: 'exclude',
+      items: ['SUCURSAL PRINCIPAL'],
+    });
+
+    // Marcar 2 de 4 -> queda como include de esos 2
+    const twoOnly = new Set(['LIDER A', 'LIDER C']);
+    expect(buildFilterFromCheckedSet(twoOnly, leaders)).toEqual({
+      mode: 'include',
+      items: ['LIDER A', 'LIDER C'],
+    });
+
+    // Marcar todos -> vuelve a ALL
+    expect(buildFilterFromCheckedSet(new Set(leaders), leaders)).toEqual(ALL_FILTER);
+
+    // Desmarcar todos -> borrador vacío (null) para que el usuario elija sin borrar el dashboard
+    expect(buildFilterFromCheckedSet(new Set(), leaders)).toBeNull();
   });
 });

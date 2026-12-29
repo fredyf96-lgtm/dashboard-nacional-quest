@@ -130,3 +130,50 @@ export function countMatchingItems(allValues, filter) {
   const set = new Set(norm.items);
   return arr.filter((v) => (norm.mode === 'include' ? set.has(v) : !set.has(v))).length;
 }
+
+/**
+ * Devuelve el Set de valores actualmente marcados (estilo filtro de Excel).
+ */
+export function getCheckedSetFromFilter(allValues, filter) {
+  const arr = Array.isArray(allValues) ? allValues : [];
+  const norm = normalizeMultiFilter(filter);
+  if (norm.mode === 'all' || norm.items.length === 0) {
+    return new Set(arr);
+  }
+  const itemSet = new Set(norm.items);
+  if (norm.mode === 'include') {
+    return new Set(arr.filter((v) => itemSet.has(v)));
+  }
+  return new Set(arr.filter((v) => !itemSet.has(v)));
+}
+
+/**
+ * Convierte un Set de valores marcados en la representación más compacta de MultiFilter:
+ *  - Todos marcados -> { mode: 'all', items: [] }
+ *  - Ninguno marcado -> null (estado borrador hasta marcar al menos 1)
+ *  - Más de la mitad marcados -> { mode: 'exclude', items: desmarcados } ("Todos menos...")
+ *  - La mitad o menos marcados -> { mode: 'include', items: marcados }
+ */
+export function buildFilterFromCheckedSet(checkedSet, allValues) {
+  const arr = Array.isArray(allValues) ? allValues : [];
+  if (arr.length === 0) return { mode: 'all', items: [] };
+
+  const checked = [];
+  const unchecked = [];
+  arr.forEach((v) => {
+    if (checkedSet.has(v)) checked.push(v);
+    else unchecked.push(v);
+  });
+
+  if (unchecked.length === 0) {
+    return { mode: 'all', items: [] };
+  }
+  if (checked.length === 0) {
+    return null;
+  }
+  if (checked.length > arr.length / 2) {
+    return { mode: 'exclude', items: unchecked };
+  }
+  return { mode: 'include', items: checked };
+}
+
