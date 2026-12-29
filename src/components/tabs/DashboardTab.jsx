@@ -50,7 +50,6 @@ export default function DashboardTab() {
     effectiveCutoffDay,
     effectiveStartDay,
     handleCutoffDayChange,
-    visibleStores,
     analytics,
     isGroupedByLeader,
     startDateFormatted,
@@ -1669,7 +1668,7 @@ export default function DashboardTab() {
             <div className="space-y-3 sm:space-y-4">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300">
                 {isGroupedByLeader
-                  ? `DESEMPEÑO NACIONAL POR LÍDER (${analytics.leadersSummary.length} LÍDERES · ${visibleStores.length} TIENDAS · ${dateRangeLabel})`
+                  ? `DESEMPEÑO NACIONAL POR LÍDER (${analytics.leadersSummary.length} LÍDERES · ${analytics.activeStores.length} TIENDAS · ${dateRangeLabel})`
                   : `DESEMPEÑO POR TIENDA · ${activeScopeLabel} (${dateRangeLabel})`}
               </div>
 
@@ -1732,7 +1731,7 @@ export default function DashboardTab() {
                     {analytics.storesWithSales.length}
                   </div>
                   <div className="text-[11px] text-slate-950 mt-1">
-                    de {visibleStores.length} tiendas
+                    de {analytics.activeStores.length} tiendas
                   </div>
                 </div>
 
@@ -1970,7 +1969,7 @@ export default function DashboardTab() {
                     domain: rankDomain,
                     isSignedMetric,
                   } = computeRankingReplayData({
-                    visibleStores,
+                    visibleStores: analytics.activeStores,
                     recordsStores: records.stores,
                     config,
                     dailyAll: analytics.dailyAll,

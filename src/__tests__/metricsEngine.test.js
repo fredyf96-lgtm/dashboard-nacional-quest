@@ -222,5 +222,23 @@ describe('Motor de cálculos financieros (metricsEngine)', () => {
     expect(camilaOnly.dailyAll[3].hasData).toBe(true);
     expect(camilaOnly.dailyAll[3].sales).toBe(-2000000);
     expect(camilaOnly.activationComparison.sin.dias).toBe(1);
+
+    // Caso 3: Modo "Todas menos 605" -> excluye 605 y deja solo Q001 (+10M)
+    const allExceptCamila = computeDashboardAnalytics({
+      records,
+      config,
+      eventsMap: {},
+      effectiveStartDay: 4,
+      effectiveCutoffDay: 4,
+      storeFilter: { mode: 'exclude', items: ['605'] },
+      activationFilter: 'ALL',
+      visibleStores: stores,
+      activeCatalogStores: stores,
+      daysCount: 31,
+    });
+    expect(allExceptCamila.activeStores).toHaveLength(1);
+    expect(allExceptCamila.storesList).toHaveLength(1);
+    expect(allExceptCamila.cumSalesCutoff).toBe(10000000);
+    expect(allExceptCamila.leadersSummary).toHaveLength(1);
   });
 });

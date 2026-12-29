@@ -7,6 +7,7 @@ import {
   EVENT_ORDER,
   DAY_TYPE_SORT_ORDER,
 } from '../data';
+import { filterListByMultiFilter } from '../utils/multiFilter';
 
 /**
  * Motor puro de cálculos financieros y KPIs nacionales (con protección NaN).
@@ -29,10 +30,11 @@ export function computeDashboardAnalytics({
     const ppaTarget = apfTarget > 0 ? ppfTarget / apfTarget : 90000;
     const weekDefs = getWeekDefinitions(config.year, config.monthNum);
 
-    const activeStores =
-      storeFilter !== 'ALL'
-        ? visibleStores.filter((s) => s.id === storeFilter)
-        : visibleStores;
+    const activeStores = filterListByMultiFilter(
+      visibleStores,
+      storeFilter,
+      (s) => s.id
+    );
 
     let cumPpto = 0;
     let cumSales = 0;
@@ -571,7 +573,7 @@ export function computeDashboardAnalytics({
       };
     }).filter((item) => item.count > 0);
 
-    const totalScopeSalesCutoff = visibleStores.reduce((sum, st) => {
+    const totalScopeSalesCutoff = activeStores.reduce((sum, st) => {
       const rows = records.stores[st.id] || [];
       let storeSum = 0;
       for (let idx = effectiveStartDay - 1; idx < effectiveCutoffDay; idx++) {
@@ -703,8 +705,8 @@ export function computeDashboardAnalytics({
     };
 
     const allStoresMetrics = activeCatalogStores.map(computeStoreMetric);
-    const visibleIds = new Set(visibleStores.map((s) => s.id));
-    const storesList = allStoresMetrics.filter((s) => visibleIds.has(s.id));
+    const activeIds = new Set(activeStores.map((s) => s.id));
+    const storesList = allStoresMetrics.filter((s) => activeIds.has(s.id));
 
     // Resumen consolidado por Líder (crecimiento YoY sobre tiendas comparables)
     const leadersMap = {};
@@ -793,7 +795,7 @@ export function computeDashboardAnalytics({
         ? [...storesWithSales].sort((a, b) => b.ppf - a.ppf)[0]
         : null;
     const avgSalesPerStore =
-      visibleStores.length > 0 ? totalScopeSalesCutoff / visibleStores.length : 0;
+      activeStores.length > 0 ? totalScopeSalesCutoff / activeStores.length : 0;
 
     const warnings = [];
     activeStores.forEach((st) => {
