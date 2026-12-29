@@ -108,6 +108,8 @@ describe('parseExcelNumber (formato numérico colombiano)', () => {
     expect(parseExcelNumber('1.234.567,89')).toBeCloseTo(1234567.89, 2);
     expect(parseExcelNumber('1,234,567.89')).toBeCloseTo(1234567.89, 2);
     expect(parseExcelNumber('($ 45.000)')).toBe(-45000);
+    expect(parseExcelNumber('−$ 1.250.000')).toBe(-1250000);
+    expect(parseExcelNumber('500.000-')).toBe(-500000);
     expect(parseExcelNumber('-12,5%')).toBeCloseTo(-12.5, 2);
     expect(parseExcelNumber('-')).toBe(0);
     expect(parseExcelNumber(null)).toBe(0);
@@ -148,6 +150,31 @@ describe('Parsers de Excel', () => {
       tickets: 25,
       ticketsLY: 21,
     });
+  });
+
+  it('conserva ventas negativas (devoluciones/notas crédito) en el informe diario y matriz mensual', () => {
+    const camilaStore = STORES_CATALOG.find((s) => s.id === '605') || sampleStore;
+    const tsvDaily = [
+      'Agrupar por\tPpto\tVenta (Año Actual)\tVenta (Año Anterior)\tUnidades Año Actual\tUnidades Año Anterior\tFacturas Año Actual\tFacturas Año Anterior',
+      `${sampleStore.id} - ${sampleStore.name}\t$ 4.000.000\t$ 4.500.000\t$ 3.900.000\t50\t44\t25\t21`,
+      `${camilaStore.id} - ${camilaStore.name}\t$ 1.000.000\t-$ 850.000\t$ 900.000\t-5\t10\t-2\t6`,
+    ].join('\n');
+
+    const dailyRes = parseDailySalesReportFromExcel(tsvDaily, STORES_CATALOG);
+    expect(dailyRes.ok).toBe(true);
+    expect(dailyRes.updatesByStore[camilaStore.id].sales).toBe(-850000);
+    expect(dailyRes.updatesByStore[camilaStore.id].units).toBe(-5);
+    expect(dailyRes.updatesByStore[camilaStore.id].tickets).toBe(-2);
+    expect(dailyRes.totals.sales).toBe(3650000);
+
+    const tsvMatrix = [
+      'Tienda\t1\t2\t3\t4',
+      `${camilaStore.id}\t1.000.000\t500.000\t0\t($ 850.000)`,
+    ].join('\n');
+    const matrixRes = parseBulkMatrixFromExcel(tsvMatrix, STORES_CATALOG, {}, 31);
+    expect(matrixRes.ok).toBe(true);
+    expect(matrixRes.updatesByStore[camilaStore.id][4]).toBe(-850000);
+    expect(matrixRes.totalAmount).toBe(650000);
   });
 
   it('parsea matriz mensual de tiendas por día', () => {

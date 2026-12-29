@@ -211,7 +211,11 @@ export default function BulkImportModal() {
                                     <td className="py-1 px-2 font-bold text-slate-950 whitespace-nowrap">
                                       {row.storeName}
                                     </td>
-                                    <td className="py-1 px-2 text-right font-extrabold text-slate-950 whitespace-nowrap">
+                                    <td
+                                      className={`py-1 px-2 text-right font-extrabold whitespace-nowrap ${
+                                        row.sales < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                                      }`}
+                                    >
                                       {fmtCOP(row.sales)}
                                     </td>
                                     <td className="py-1 px-2 text-right text-slate-950">

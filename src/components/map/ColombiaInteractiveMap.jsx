@@ -67,6 +67,7 @@ const TILE_LAYERS = {
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
     options: {
       maxZoom: 16,
+      crossOrigin: 'anonymous',
       attribution: 'Tiles &copy; Esri &mdash; Light Gray Canvas',
     },
   },
@@ -74,6 +75,7 @@ const TILE_LAYERS = {
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     options: {
       maxZoom: 19,
+      crossOrigin: 'anonymous',
       attribution: '&copy; OpenStreetMap contributors',
     },
   },
@@ -401,7 +403,10 @@ export default function ColombiaInteractiveMap({
         className="w-full h-full min-h-[68vh] sm:min-h-[76vh] z-0"
       />
       {/* Botones de zoom y estilo de mapa (Limpio ejecutivo vs Calles) */}
-      <div className="absolute top-3 left-3 z-[400] flex flex-wrap items-center gap-1.5">
+      <div
+        data-export-ignore="1"
+        className="absolute top-3 left-3 z-[400] flex flex-wrap items-center gap-1.5"
+      >
         <div className="inline-flex items-center bg-white/95 backdrop-blur-xs rounded-xl border border-slate-200 shadow-md p-1 gap-0.5">
           <button
             type="button"

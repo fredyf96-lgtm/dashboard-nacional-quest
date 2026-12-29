@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import {
   MapPin,
   Maximize2,
@@ -30,6 +30,7 @@ import { useSortableRows } from '../../hooks/useSortableRows';
 import SortTh from '../common/SortTh';
 import ScopeFilterBar from '../layout/ScopeFilterBar';
 import ColombiaInteractiveMap from '../map/ColombiaInteractiveMap';
+import ExportImageButton from '../common/ExportImageButton';
 import { useDashboard } from '../../context/DashboardContext';
 
 const INDICATOR_OPTIONS = [
@@ -149,6 +150,7 @@ export default function RegionesTab() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [labelMode, setLabelMode] = useState('smart'); // 'smart' | 'all' | 'none'
   const [focusTrigger, setFocusTrigger] = useState(0);
+  const mapExportRef = useRef(null);
 
   const mapIndicator = INDICATOR_OPTIONS.some((o) => o.id === rankingIndicator)
     ? rankingIndicator
@@ -295,7 +297,7 @@ export default function RegionesTab() {
             </div>
           </div>
 
-          {/* SELECTORES DINÁMICOS: INDICADOR + CIUDAD + PANTALLA COMPLETA */}
+          {/* SELECTORES DINÁMICOS: INDICADOR + CIUDAD + PNG + PANTALLA COMPLETA */}
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <div className="flex items-center gap-1.5 bg-white/10 border border-white/20 rounded-lg px-2.5 py-1.5 flex-1 sm:flex-initial">
               <span className="text-[11px] font-extrabold text-teal-300 shrink-0">Indicador:</span>
@@ -330,6 +332,15 @@ export default function RegionesTab() {
                 ))}
               </select>
             </div>
+
+            <ExportImageButton
+              targetRef={mapExportRef}
+              filename={`mapa-${focusedCityObj ? focusedCityObj.name : regionFilter}-${mapIndicator}`}
+              variant="dark"
+              label="Imagen"
+              title="Descargar mapa actual como imagen PNG"
+              className="py-1.5 px-2.5"
+            />
 
             <button
               type="button"
@@ -458,6 +469,12 @@ export default function RegionesTab() {
                   </option>
                 ))}
               </select>
+              <ExportImageButton
+                targetRef={mapExportRef}
+                filename={`mapa-${focusedCityObj ? focusedCityObj.name : regionFilter}-${mapIndicator}`}
+                variant="dark"
+                label="PNG"
+              />
               <button
                 type="button"
                 onClick={() => setIsFullscreen(false)}
@@ -471,6 +488,7 @@ export default function RegionesTab() {
         )}
 
         <div
+          ref={mapExportRef}
           className={`grid grid-cols-1 xl:grid-cols-12 ${
             isFullscreen
               ? 'flex-1 min-h-0 bg-white rounded-xl overflow-hidden'
@@ -480,7 +498,10 @@ export default function RegionesTab() {
           {/* LIENZO INTERACTIVO LEAFLET (OCUPA 8 DE 12 COLS EN DESKTOP, 100% EN MÓVIL) */}
           <div className="xl:col-span-8 relative border-b xl:border-b-0 xl:border-r border-slate-200 flex flex-col overflow-hidden">
             {/* BARRA SUPERIOR FLOTANTE DE MODO ETIQUETAS + VOLVER A COLOMBIA */}
-            <div className="absolute top-3 right-3 z-[400] flex flex-wrap items-center justify-end gap-1.5 max-w-[65%]">
+            <div
+              data-export-ignore="1"
+              className="absolute top-3 right-3 z-[400] flex flex-wrap items-center justify-end gap-1.5 max-w-[65%]"
+            >
               {focusedCityObj && (
                 <button
                   type="button"
@@ -892,10 +913,19 @@ export default function RegionesTab() {
       </div>
 
       {/* TARJETAS RESUMEN POR REGIÓN DE COLOMBIA */}
-      <div className="space-y-2.5">
-        <h3 className="text-xs sm:text-sm font-extrabold uppercase text-slate-950 tracking-wider">
-          Consolidado por Región de Colombia (clic para enfocar en el mapa)
-        </h3>
+      <div
+        data-export-card="1"
+        className="space-y-2.5 bg-white/80 rounded-xl p-3 sm:p-4 border border-slate-200/80"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs sm:text-sm font-extrabold uppercase text-slate-950 tracking-wider">
+            Consolidado por Región de Colombia (clic para enfocar en el mapa)
+          </h3>
+          <ExportImageButton
+            filename={`consolidado-regiones-${activeScopeLabel}`}
+            variant="light"
+          />
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {regionalData.regions.map((reg) => {
             const isSelected = regionFilter === reg.id;
@@ -979,14 +1009,23 @@ export default function RegionesTab() {
       </div>
 
       {/* TABLA RANKING DE CIUDADES */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div
+        data-export-card="1"
+        className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+      >
         <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs sm:text-sm font-extrabold uppercase tracking-wider">
             Ranking Nacional de Ciudades ({filteredCities.length} ciudades · Crec. LY comparables)
           </div>
-          <span className="text-[11px] text-slate-300">
-            Clic en una ciudad para ver sus tiendas ubicadas en el mapa
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-slate-300 hidden sm:inline">
+              Clic en una ciudad para ver sus tiendas ubicadas en el mapa
+            </span>
+            <ExportImageButton
+              filename={`ranking-ciudades-${activeScopeLabel}`}
+              variant="dark"
+            />
+          </div>
         </div>
 
         <div className="overflow-x-auto">

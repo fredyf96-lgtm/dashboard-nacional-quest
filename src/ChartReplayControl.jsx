@@ -74,7 +74,7 @@ export function ChartReplayButton({
   if (!replay || !replay.canReplay) return null;
 
   return (
-    <div className="inline-flex items-center gap-1.5">
+    <div data-export-ignore="1" className="inline-flex items-center gap-1.5">
       <button
         type="button"
         onClick={replay.togglePlay}
@@ -130,15 +130,21 @@ export function maskDailySeries(series, activeEndDay, valueKeys = []) {
 }
 
 export function computeFixedMaxDomain(series, valueKeys = [], padFactor = 1.12) {
+  let minVal = 0;
   let maxVal = 0;
   (series || []).forEach((row) => {
     valueKeys.forEach((k) => {
       const n = Number(row?.[k]);
-      if (Number.isFinite(n) && n > maxVal) maxVal = n;
+      if (Number.isFinite(n)) {
+        if (n > maxVal) maxVal = n;
+        if (n < minVal) minVal = n;
+      }
     });
   });
-  if (maxVal <= 0) return [0, 10];
-  return [0, Math.ceil(maxVal * padFactor)];
+  if (minVal === 0 && maxVal <= 0) return [0, 10];
+  const lo = minVal < 0 ? Math.floor(minVal * padFactor) : 0;
+  const hi = maxVal > 0 ? Math.ceil(maxVal * padFactor) : 0;
+  return [lo, hi];
 }
 
 export function computeRankingReplayData({

@@ -7,6 +7,7 @@ import {
   fmtDec,
 } from '../../data';
 import { getSignedTextColor } from '../../utils/chartHelpers';
+import ExportImageButton from './ExportImageButton';
 import { useDashboard } from '../../context/DashboardContext';
 
 export default function ActivationComparisonCard() {
@@ -18,15 +19,24 @@ export default function ActivationComparisonCard() {
 
     const { con, sin, deltas } = analytics.activationComparison;
     return (
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div
+        data-export-card="1"
+        className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+      >
         <div className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider">
             <Zap className="w-3.5 h-3.5 text-teal-400 shrink-0" />
             <span>ACTIVACIONES VS. BASE ({dateRangeLabel})</span>
           </div>
-          <span className="text-[10.5px] sm:text-[11px] text-slate-300 font-semibold">
-            Prom. diario · {activeScopeLabel}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[10.5px] sm:text-[11px] text-slate-300 font-semibold">
+              Prom. diario · {activeScopeLabel}
+            </span>
+            <ExportImageButton
+              filename={`activaciones-vs-base-${activeScopeLabel}`}
+              variant="dark"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200 text-xs">

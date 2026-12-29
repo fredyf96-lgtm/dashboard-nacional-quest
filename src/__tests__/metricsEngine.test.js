@@ -145,4 +145,82 @@ describe('Motor de cálculos financieros (metricsEngine)', () => {
     expect(analytics.varSalesYoY).toBeCloseTo(10, 1);
     expect(analytics.leadersSummary[0].varSalesYoY).toBeCloseTo(10, 1);
   });
+
+  it('incluye ventas negativas (ej. Camila Barrera día 4) en totales globales, por líder y en hasData diario', () => {
+    const stores = [
+      { id: 'Q001', canal: 'Q', cia: '1', leader: 'Lider A', name: 'Q001 - Centro', phone: '' },
+      { id: '605', canal: 'QST', cia: '1', leader: 'CAMILA BARRERA', name: '605 - E-Commerce Venta Directa', phone: '' },
+    ];
+    const config = {
+      ...INITIAL_CONFIG,
+      year: 2026,
+      monthNum: 12,
+      storesList: stores,
+      storeNames: { Q001: 'Q001 - Centro', 605: '605 - E-Commerce Venta Directa' },
+      storeCanals: { Q001: 'Q', 605: 'QST' },
+      storeLeaders: { Q001: 'Lider A', 605: 'CAMILA BARRERA' },
+      storePhones: { Q001: '', 605: '' },
+    };
+
+    const records = createEmptyStoreRecords(2026, 12, stores);
+    // Día 4 (índice 3): Q001 vende +10M y 605 (Camila Barrera) tiene devolución de -2M
+    records.stores.Q001[3] = {
+      ...records.stores.Q001[3],
+      ppto: 8000000,
+      sales: 10000000,
+      salesLY: 9000000,
+      units: 100,
+      tickets: 50,
+    };
+    records.stores['605'][3] = {
+      ...records.stores['605'][3],
+      ppto: 2000000,
+      sales: -2000000,
+      salesLY: 1000000,
+      units: -10,
+      tickets: -4,
+    };
+
+    // Caso 1: Vista global (día 4) -> 10M + (-2M) = 8M exactos
+    const globalAnalytics = computeDashboardAnalytics({
+      records,
+      config,
+      eventsMap: {},
+      effectiveStartDay: 4,
+      effectiveCutoffDay: 4,
+      storeFilter: 'ALL',
+      activationFilter: 'ALL',
+      visibleStores: stores,
+      activeCatalogStores: stores,
+      daysCount: 31,
+    });
+    expect(globalAnalytics.cumSalesCutoff).toBe(8000000);
+    expect(globalAnalytics.cumPptoCutoff).toBe(10000000);
+    expect(globalAnalytics.cumCompliance).toBeCloseTo(80.0, 1);
+    expect(globalAnalytics.cumDebt).toBe(-2000000);
+    expect(globalAnalytics.dailyAll[3].hasData).toBe(true);
+    expect(globalAnalytics.dailyAll[3].sales).toBe(8000000);
+
+    const camilaLeader = globalAnalytics.leadersSummary.find((l) => l.leader === 'CAMILA BARRERA');
+    expect(camilaLeader.sales).toBe(-2000000);
+    expect(camilaLeader.storesWithSales).toBe(1);
+
+    // Caso 2: Vista individual de la tienda 605 el día 4 -> hasData es true y muestra -2M
+    const camilaOnly = computeDashboardAnalytics({
+      records,
+      config,
+      eventsMap: {},
+      effectiveStartDay: 4,
+      effectiveCutoffDay: 4,
+      storeFilter: '605',
+      activationFilter: 'ALL',
+      visibleStores: [stores[1]],
+      activeCatalogStores: stores,
+      daysCount: 31,
+    });
+    expect(camilaOnly.cumSalesCutoff).toBe(-2000000);
+    expect(camilaOnly.dailyAll[3].hasData).toBe(true);
+    expect(camilaOnly.dailyAll[3].sales).toBe(-2000000);
+    expect(camilaOnly.activationComparison.sin.dias).toBe(1);
+  });
 });

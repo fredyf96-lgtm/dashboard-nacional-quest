@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "firebase": "^11.0.0",
+    "html-to-image": "^2.3.77",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.460.0",
     "react": "^18.3.1",
