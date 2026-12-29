@@ -4,6 +4,8 @@ import {
   matchesEventFilter,
   isActivationEvent,
   getShortLeaderName,
+  getMaxValidConversion,
+  isTrafficValidForConversion,
   EVENT_ORDER,
   DAY_TYPE_SORT_ORDER,
 } from '../data';
@@ -26,6 +28,7 @@ export function computeDashboardAnalytics({
 }) {
     const convTargetPct = Number(config.targetConversion) || 20;
     const convTargetFrac = convTargetPct / 100;
+    const maxValidConvPct = getMaxValidConversion(config);
     const apfTarget = Number(config.targetAPF) || 2.1;
     const ppfTarget = Number(config.targetPPF) || 185000;
     const ppaTarget = apfTarget > 0 ? ppfTarget / apfTarget : 90000;
@@ -93,6 +96,7 @@ export function computeDashboardAnalytics({
       let sensorSales = 0;
       let sensorTickets = 0;
       let sensorTraffic = 0;
+      let excludedTrafficCount = 0;
 
       let noSensorSales = 0;
       let noSensorTickets = 0;
@@ -109,6 +113,17 @@ export function computeDashboardAnalytics({
         const rTicketsLY = Number(r.ticketsLY) || 0;
         const rTrafficLY = Number(r.trafficLY) || 0;
 
+        const validTraffic = isTrafficValidForConversion(
+          rTickets,
+          rTraffic,
+          maxValidConvPct
+        );
+        const validTrafficLY = isTrafficValidForConversion(
+          rTicketsLY,
+          rTrafficLY,
+          maxValidConvPct
+        );
+
         ppto += rPpto;
         sales += rSales;
         units += rUnits;
@@ -123,24 +138,27 @@ export function computeDashboardAnalytics({
           comparableSales += rSales;
           comparableUnits += rUnits;
           comparableTickets += rTickets;
-          if (rTraffic > 0) {
+          if (validTraffic) {
             comparableSensorTickets += rTickets;
             comparableSensorTraffic += rTraffic;
           }
-          if (rTrafficLY > 0) {
+          if (validTrafficLY) {
             lySensorTickets += rTicketsLY;
             lySensorTraffic += rTrafficLY;
           }
         }
 
-        // La conversión se calcula únicamente sobre tiendas/días que reportan Entradas > 0
-        if (rTraffic > 0) {
+        // La conversión solo incluye días con tráfico válido (Entradas > 0 y Conv <= tope máximo real)
+        if (validTraffic) {
           sensorSales += rSales;
           sensorTickets += rTickets;
           sensorTraffic += rTraffic;
         } else {
           noSensorSales += rSales;
           noSensorTickets += rTickets;
+          if (rTraffic > 0) {
+            excludedTrafficCount += 1;
+          }
         }
       });
 
@@ -243,6 +261,7 @@ export function computeDashboardAnalytics({
         sensorSales,
         sensorTickets,
         sensorTraffic,
+        excludedTrafficCount,
         noSensorSales,
         noSensorTickets,
         cumPpto,
@@ -403,12 +422,13 @@ export function computeDashboardAnalytics({
         stTraffic += rTraffic;
         stSalesLY += rSalesLY;
 
-        if (rTraffic > 0) {
+        if (isTrafficValidForConversion(rTickets, rTraffic, maxValidConvPct)) {
           stSensorTickets += rTickets;
           stSensorTraffic += rTraffic;
         }
-        if (rTrafficLY > 0) {
-          stSensorTicketsLY += Number(r.ticketsLY) || 0;
+        const rTicketsLY = Number(r.ticketsLY) || 0;
+        if (isTrafficValidForConversion(rTicketsLY, rTrafficLY, maxValidConvPct)) {
+          stSensorTicketsLY += rTicketsLY;
           stSensorTrafficLY += rTrafficLY;
         }
       }
@@ -700,16 +720,20 @@ export function computeDashboardAnalytics({
       const ticketsLY = slice.reduce((acc, r) => acc + (Number(r?.ticketsLY) || 0), 0);
       const trafficLY = slice.reduce((acc, r) => acc + (Number(r?.trafficLY) || 0), 0);
 
-      // Sensor solo sobre días con tráfico > 0 para no distorsionar conversión
+      // Sensor solo sobre días con tráfico válido (Entradas > 0 y Conv <= tope máximo real)
       let sTickets = 0;
       let sTraffic = 0;
       let sSales = 0;
+      let excludedTrafficDays = 0;
       slice.forEach((r) => {
         const rTraf = Number(r?.traffic) || 0;
-        if (rTraf > 0) {
-          sTickets += Number(r?.tickets) || 0;
+        const rTk = Number(r?.tickets) || 0;
+        if (isTrafficValidForConversion(rTk, rTraf, maxValidConvPct)) {
+          sTickets += rTk;
           sTraffic += rTraf;
           sSales += Number(r?.sales) || 0;
+        } else if (rTraf > 0) {
+          excludedTrafficDays += 1;
         }
       });
 
@@ -778,6 +802,7 @@ export function computeDashboardAnalytics({
         traffic,
         sTickets,
         sTraffic,
+        excludedTrafficDays,
         compliance,
         debt,
         conversion,
@@ -902,9 +927,16 @@ export function computeDashboardAnalytics({
       }
     });
 
+    const excludedTrafficCount = sliceToCutoff.reduce(
+      (acc, d) => acc + (Number(d.excludedTrafficCount) || 0),
+      0
+    );
+
     return {
       activeStores,
       hasTrafficScope,
+      maxValidConversion: maxValidConvPct,
+      excludedTrafficCount,
       dailyAll,
       daily,
       cutoffRow,

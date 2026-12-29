@@ -11,9 +11,11 @@ import {
   ChevronDown,
   Lock,
   Search,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   getWeekDefinitions,
+  getMaxValidConversion,
 } from '../../data';
 import SortTh from '../../components/common/SortTh';
 import { useDashboard } from '../../context/DashboardContext';
@@ -21,6 +23,7 @@ import { useDashboard } from '../../context/DashboardContext';
 export default function ParametrosTab() {
   const [showLeaderPhones, setShowLeaderPhones] = useState(false);
   const {
+    analytics,
     activeCatalogStores,
     daysCount,
     activeMonthName,
@@ -260,6 +263,56 @@ export default function ParametrosTab() {
                       </div>
                     </div>
                   )}
+                </div>
+
+                {/* VALIDACIÓN DE TRÁFICO: CONVERSIÓN MÁXIMA REAL JUSTIFICADA */}
+                <div className="p-3.5 rounded-xl bg-rose-50/60 border border-rose-200 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-rose-900">
+                      <AlertTriangle className="w-4 h-4 text-[#E11D48]" />
+                      <span>Validación de Tráfico · Conversión Máxima Real</span>
+                    </div>
+                    {analytics?.excludedTrafficCount > 0 ? (
+                      <span className="px-2 py-0.5 rounded-full bg-[#E11D48] text-white text-[10px] font-extrabold">
+                        {analytics.excludedTrafficCount} dato(s) &gt; {getMaxValidConversion(config)}% excluidos
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
+                        ✓ Sin tráfico atípico
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-bold text-slate-950 mb-1">
+                        Conversión máxima real (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="1"
+                        max="100"
+                        readOnly={!isAdminUnlocked}
+                        value={config.maxValidConversion ?? 30}
+                        onChange={(e) => {
+                          if (!isAdminUnlocked) return;
+                          const val = Number(e.target.value);
+                          setConfig({
+                            ...config,
+                            maxValidConversion: Number.isFinite(val) && val > 0 ? val : 30,
+                          });
+                          setHasUnsavedParams(true);
+                        }}
+                        className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg text-xs font-black text-slate-950"
+                      />
+                    </div>
+                    <p className="sm:col-span-8 text-[11px] text-slate-700 leading-snug">
+                      Si el tráfico cargado en una tienda/día arroja una conversión superior a{' '}
+                      <strong>{getMaxValidConversion(config)}%</strong>, se resalta el tráfico en{' '}
+                      <strong className="text-[#E11D48]">rojo para validar</strong> y se{' '}
+                      <strong>excluye automáticamente</strong> del cálculo de Conversión y Venta Perdida para no distorsionar los indicadores.
+                    </p>
+                  </div>
                 </div>
 
                 {/* FORMULARIO PARA AGREGAR NUEVA TIENDA */}

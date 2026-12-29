@@ -566,6 +566,7 @@ export const INITIAL_CONFIG = {
   year: 2026,
   monthNum: 12,
   targetConversion: 20.0,
+  maxValidConversion: 30.0,
   targetAPF: 2.1,
   targetPPF: 185000,
   holidays: [],
@@ -576,6 +577,34 @@ export const INITIAL_CONFIG = {
   storePhones: initialStorePhones,
   leaderPhones: {},
 };
+
+export function getMaxValidConversion(config) {
+  const n = Number(config?.maxValidConversion);
+  return Number.isFinite(n) && n > 0 ? n : 30;
+}
+
+/**
+ * Detecta tráfico atípico / falla de sensor cuya conversión (Facturas / Entradas * 100)
+ * supera el tope máximo real configurado (por defecto 30%).
+ */
+export function isTrafficOutlier(tickets, traffic, maxValidConversion = 30) {
+  const tr = Number(traffic) || 0;
+  const tk = Number(tickets) || 0;
+  if (tr <= 0) return false;
+  const maxPct = Number(maxValidConversion);
+  if (!Number.isFinite(maxPct) || maxPct <= 0) return false;
+  return (tk / tr) * 100 > maxPct;
+}
+
+/**
+ * Determina si el tráfico de una tienda/día es válido para incluirse en el cálculo
+ * de Conversión y Venta Perdida por Conversión (Entradas > 0 y <= tope máximo real).
+ */
+export function isTrafficValidForConversion(tickets, traffic, maxValidConversion = 30) {
+  const tr = Number(traffic) || 0;
+  if (tr <= 0) return false;
+  return !isTrafficOutlier(tickets, tr, maxValidConversion);
+}
 
 export function normalizeWhatsAppPhone(rawPhone) {
   const digits = String(rawPhone || '').replace(/\D/g, '');

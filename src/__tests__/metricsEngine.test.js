@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { INITIAL_CONFIG, createEmptyStoreRecords } from '../data';
+import {
+  INITIAL_CONFIG,
+  createEmptyStoreRecords,
+  isTrafficOutlier,
+  isTrafficValidForConversion,
+} from '../data';
 import { computeDashboardAnalytics } from '../engine/metricsEngine';
 import {
   buildExecutiveWhatsAppMessage,
@@ -402,5 +407,87 @@ describe('Motor de cálculos financieros (metricsEngine)', () => {
     expect(day1.varPPFYoY).not.toBeNull();
     expect(day1.varConvVsMetaPP).not.toBeNull();
     expect(bigAnalytics.daily[0].varConvPP).not.toBeNull();
+  });
+
+  it('excluye tráfico atípico por encima de la conversión máxima real (30% por defecto) sin afectar venta ni APF/PPF', () => {
+    expect(isTrafficOutlier(142, 147, 30)).toBe(true); // 96.6% > 30%
+    expect(isTrafficValidForConversion(142, 147, 30)).toBe(false);
+    expect(isTrafficOutlier(142, 700, 30)).toBe(false); // 20.3% <= 30%
+    expect(isTrafficValidForConversion(142, 700, 30)).toBe(true);
+
+    const stores = [
+      { id: 'Q031', canal: 'Q', cia: 1, leader: 'LIDER SUR', name: 'Q031 - Cali - Centro 1', phone: '' },
+      { id: 'Q032', canal: 'Q', cia: 1, leader: 'LIDER SUR', name: 'Q032 - Cali - Norte', phone: '' },
+    ];
+    const config = {
+      ...INITIAL_CONFIG,
+      targetConversion: 20,
+      maxValidConversion: 30,
+      storesList: stores,
+      storeNames: { Q031: 'Q031 - Cali - Centro 1', Q032: 'Q032 - Cali - Norte' },
+      storeCanals: { Q031: 'Q', Q032: 'Q' },
+      storeLeaders: { Q031: 'LIDER SUR', Q032: 'LIDER SUR' },
+      storePhones: {},
+    };
+    const records = createEmptyStoreRecords(2026, 12, stores);
+    // Q031: 142 facturas / 147 entradas = 96.6% (atípico > 30%)
+    records.stores.Q031[0] = {
+      ...records.stores.Q031[0],
+      ppto: 17764823,
+      sales: 20064984,
+      units: 263,
+      tickets: 142,
+      traffic: 147,
+    };
+    // Q032: 50 facturas / 250 entradas = 20.0% (válido <= 30%)
+    records.stores.Q032[0] = {
+      ...records.stores.Q032[0],
+      ppto: 10000000,
+      sales: 10000000,
+      units: 110,
+      tickets: 50,
+      traffic: 250,
+    };
+
+    const analytics = computeDashboardAnalytics({
+      records,
+      config,
+      eventsMap: {},
+      effectiveStartDay: 1,
+      effectiveCutoffDay: 1,
+      storeFilter: 'ALL',
+      activationFilter: 'ALL',
+      visibleStores: stores,
+      activeCatalogStores: stores,
+      daysCount: 31,
+    });
+
+    // La venta total conserva ambas tiendas, pero la conversión solo usa Q032 (20%) y excluye Q031 (96.6%)
+    expect(analytics.cumSalesCutoff).toBe(30064984);
+    expect(analytics.cumConversion).toBeCloseTo(20.0, 1);
+    expect(analytics.excludedTrafficCount).toBe(1);
+    expect(analytics.impactConv).toBeCloseTo(0, 0);
+
+    const q031 = analytics.storesList.find((s) => s.id === 'Q031');
+    expect(q031.conversion).toBeNull();
+    expect(q031.excludedTrafficDays).toBe(1);
+    expect(q031.sales).toBe(20064984);
+    expect(q031.apf).toBeCloseTo(263 / 142, 2);
+
+    // Si el usuario modifica el tope a 100%, ya incluye Q031
+    const analyticsHighCap = computeDashboardAnalytics({
+      records,
+      config: { ...config, maxValidConversion: 100 },
+      eventsMap: {},
+      effectiveStartDay: 1,
+      effectiveCutoffDay: 1,
+      storeFilter: 'ALL',
+      activationFilter: 'ALL',
+      visibleStores: stores,
+      activeCatalogStores: stores,
+      daysCount: 31,
+    });
+    expect(analyticsHighCap.excludedTrafficCount).toBe(0);
+    expect(analyticsHighCap.cumConversion).toBeGreaterThan(40);
   });
 });
