@@ -186,6 +186,14 @@ export const SUCURSAL_PRINCIPAL_STORES = [
     name: 'N16 - Carpa Quest Pasto - CC Outlet Único',
     phone: '',
   },
+  {
+    id: 'N015',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SUCURSAL PRINCIPAL',
+    name: 'N15 - TIENDA MOVIL CANDELARIA',
+    phone: '',
+  },
 ];
 
 function matchSucursalPrincipalRow(rawCell, catalogStores) {
@@ -219,6 +227,11 @@ function matchSucursalPrincipalRow(rawCell, catalogStores) {
     (norm.includes('carpa') && norm.includes('pasto'))
   ) {
     targetId = 'N016';
+  } else if (
+    /^n0?15\b/i.test(norm) ||
+    (norm.includes('movil') && norm.includes('candelaria'))
+  ) {
+    targetId = 'N015';
   }
 
   if (!targetId) return null;
