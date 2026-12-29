@@ -325,11 +325,72 @@ describe('Motor de cálculos financieros (metricsEngine)', () => {
 
     expect(msg).toContain('RESUMEN EJECUTIVO DE TU ZONA');
     expect(msg).toContain('KPIs PRINCIPALES Y OPORTUNIDAD');
-    expect(msg).toContain('¡FELICITACIONES! TIENDAS QUE CRECEN / DESTACAN');
+    expect(msg).toContain('FELICITACIONES Y FOCO POR KPI');
+    expect(msg).toContain('*VENTA (vs 2025)*');
+    expect(msg).toContain('*APF (vs 2025)*');
+    expect(msg).toContain('*PPF (vs 2025)*');
+    expect(msg).toContain('*CONVERSIÓN (vs Meta 20,0%)*');
     expect(msg).toContain('Q01 - Unicentro');
-    expect(msg).toContain('Q03 - Nueva Apertura');
-    expect(msg).toContain('FOCO PRIORITARIO (DECRECIMIENTO / DEUDA)');
     expect(msg).toContain('Q02 - Plaza');
-    expect(msg).toContain('ESTADO POR TIENDA (3 PDV)');
+    expect(msg).toContain('Q03 - Nueva Apertura');
+    expect(msg).not.toContain('ESTADO POR TIENDA');
+
+    // Zona grande (>12 tiendas): se compacta automáticamente a TOP 3 por KPI
+    const bigStores = Array.from({ length: 14 }, (_, i) => ({
+      id: `Q${String(i + 1).padStart(3, '0')}`,
+      canal: 'Q',
+      cia: 1,
+      leader: 'FLOREZ PEÑA FREDY FABIAN',
+      name: `Q${String(i + 1).padStart(3, '0')} - Tienda Prueba Ciudad Larga ${i + 1}`,
+      phone: '',
+    }));
+    const bigConfig = {
+      ...INITIAL_CONFIG,
+      storesList: bigStores,
+      storeNames: Object.fromEntries(bigStores.map((s) => [s.id, s.name])),
+      storeCanals: Object.fromEntries(bigStores.map((s) => [s.id, 'Q'])),
+      storeLeaders: Object.fromEntries(bigStores.map((s) => [s.id, s.leader])),
+      storePhones: {},
+    };
+    const bigRecords = createEmptyStoreRecords(2026, 12, bigStores);
+    bigStores.forEach((s, idx) => {
+      const grows = idx < 7;
+      bigRecords.stores[s.id][0] = {
+        ...bigRecords.stores[s.id][0],
+        ppto: 10000000,
+        sales: grows ? 12000000 + idx * 100000 : 8000000 - idx * 50000,
+        salesLY: 10000000,
+        units: grows ? 130 : 75,
+        tickets: 50,
+        traffic: grows ? 200 : 350,
+        unitsLY: 100,
+        ticketsLY: 50,
+        trafficLY: 250,
+      };
+    });
+    const bigAnalytics = computeDashboardAnalytics({
+      records: bigRecords,
+      config: bigConfig,
+      eventsMap: {},
+      effectiveStartDay: 1,
+      effectiveCutoffDay: 1,
+      storeFilter: 'ALL',
+      activationFilter: 'ALL',
+      visibleStores: bigStores,
+      activeCatalogStores: bigStores,
+      daysCount: 31,
+    });
+    const bigMsg = buildLeaderWhatsAppMessage(bigAnalytics.leadersSummary[0], {
+      leaderStores: bigAnalytics.storesList,
+      config: bigConfig,
+      analytics: bigAnalytics,
+      dateRangeLabel: '01 al 01 Dic',
+      cutoffDateFormatted: '01/12/2026',
+      activeMonthName: 'Diciembre',
+      activationFilterLabel: 'Todos los días',
+    });
+    expect(bigMsg).toContain('FELICITACIONES Y FOCO POR KPI (TOP 3)');
+    expect(bigMsg).toContain('_(+4 más)_');
+    expect(bigMsg).not.toContain('ESTADO POR TIENDA');
   });
 });

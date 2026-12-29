@@ -208,7 +208,7 @@ export default function WhatsAppCenterModal() {
 
                 {activeAudienceTab === 'leaders' && (
                   <p className="text-[11.5px] text-slate-600 bg-teal-50/70 border border-teal-200/80 rounded-xl px-3 py-2">
-                    Cada mensaje incluye <strong>resumen ejecutivo de su zona</strong>, KPIs principales (Conv., APF, PPF, Venta Perdida), <strong>felicitación a las tiendas que crecen</strong>, <strong>foco en las que decrecen o tienen deuda</strong> y estado rápido de todas sus tiendas.
+                    Cada mensaje incluye <strong>resumen ejecutivo de su zona</strong>, KPIs principales y el detalle de tiendas que <strong>crecen y decrecen por Venta, APF, PPF y Conversión</strong> (si queda muy largo, se resume automáticamente a <strong>Top 3</strong>).
                   </p>
                 )}
 
