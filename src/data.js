@@ -178,6 +178,14 @@ export const SUCURSAL_PRINCIPAL_STORES = [
     name: '603 - Licitaciones Adriana G.',
     phone: '',
   },
+  {
+    id: 'N016',
+    canal: 'Q',
+    cia: '1',
+    leader: 'SALAZAR SOLORZANO JOSE RAQUEL',
+    name: 'N16 - Carpa Quest Pasto - CC Outlet Único',
+    phone: '',
+  },
 ];
 
 function matchSucursalPrincipalRow(rawCell, catalogStores) {
@@ -206,6 +214,11 @@ function matchSucursalPrincipalRow(rawCell, catalogStores) {
     targetId = '888';
   } else if (norm.includes('tienda movil tulua')) {
     targetId = 'TM-TULUA';
+  } else if (
+    /^n0?16\b/i.test(norm) ||
+    (norm.includes('carpa') && norm.includes('pasto'))
+  ) {
+    targetId = 'N016';
   }
 
   if (!targetId) return null;

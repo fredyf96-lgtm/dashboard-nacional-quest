@@ -133,6 +133,7 @@ const STORE_LANDMARKS_BY_CITY = {
     { patterns: ['centro'], lat: 2.4418, lon: -76.6080, zone: 'Centro Popayán' },
   ],
   pasto: [
+    { patterns: ['carpa', 'outlet'], lat: 1.2199, lon: -77.2684, zone: 'Carpa CC Outlet Único Pasto' },
     { patterns: ['unicentro'], lat: 1.2248, lon: -77.2837, zone: 'CC Unicentro Pasto' },
     { patterns: ['unico'], lat: 1.2194, lon: -77.2692, zone: 'CC Único Pasto' },
     { patterns: ['centro'], lat: 1.2136, lon: -77.2811, zone: 'Centro Pasto' },
