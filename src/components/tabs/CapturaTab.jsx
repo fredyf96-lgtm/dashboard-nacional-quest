@@ -9,6 +9,7 @@ import {
   CLOSED_STORES_LEADER,
   fmtPct,
   getShortLeaderName,
+  getMaxValidConversion,
 } from '../../data';
 import {
   getSignedTextColor,
@@ -349,17 +350,35 @@ export default function CapturaTab() {
                         />
                       </td>
 
-                      <td className="py-1.5 px-1.5 bg-sky-50/40">
+                      <td
+                        className={`py-1.5 px-1.5 ${
+                          d.trafficOutlier ? 'bg-rose-100/80' : 'bg-sky-50/40'
+                        }`}
+                      >
                         <input
                           type="number"
                           min="0"
                           readOnly={!isAdminUnlocked}
                           value={d.traffic || ''}
                           placeholder="0"
+                          title={
+                            d.trafficOutlier
+                              ? `Tráfico por validar: da ${fmtPct(
+                                  d.rawConv,
+                                  1
+                                )} (supera el máximo real de ${getMaxValidConversion(
+                                  config
+                                )}%). Excluido de conversión.`
+                              : undefined
+                          }
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'traffic', e.target.value)
                           }
-                          className="w-16 text-right px-1.5 py-1 bg-sky-50/80 border border-sky-200 rounded font-bold text-slate-950"
+                          className={`w-16 text-right px-1.5 py-1 rounded font-bold ${
+                            d.trafficOutlier
+                              ? 'bg-rose-50 border-2 border-[#E11D48] text-[#E11D48] font-black'
+                              : 'bg-sky-50/80 border border-sky-200 text-slate-950'
+                          }`}
                         />
                       </td>
 
@@ -412,17 +431,35 @@ export default function CapturaTab() {
                         />
                       </td>
 
-                      <td className="py-1.5 px-1.5 bg-indigo-50/40">
+                      <td
+                        className={`py-1.5 px-1.5 ${
+                          d.trafficLYOutlier ? 'bg-rose-100/80' : 'bg-indigo-50/40'
+                        }`}
+                      >
                         <input
                           type="number"
                           min="0"
                           readOnly={!isAdminUnlocked}
                           value={d.trafficLY || ''}
                           placeholder="0"
+                          title={
+                            d.trafficLYOutlier
+                              ? `Tráfico LY por validar: da ${fmtPct(
+                                  d.rawConvLY,
+                                  1
+                                )} (supera el máximo real de ${getMaxValidConversion(
+                                  config
+                                )}%). Excluido de conversión LY.`
+                              : undefined
+                          }
                           onChange={(e) =>
                             handleStoreCellEdit(capturaStore, d.idx, 'trafficLY', e.target.value)
                           }
-                          className="w-16 text-right px-1.5 py-1 bg-indigo-50/80 border border-indigo-200 rounded font-bold text-slate-950"
+                          className={`w-16 text-right px-1.5 py-1 rounded font-bold ${
+                            d.trafficLYOutlier
+                              ? 'bg-rose-50 border-2 border-[#E11D48] text-[#E11D48] font-black'
+                              : 'bg-indigo-50/80 border border-indigo-200 text-slate-950'
+                          }`}
                         />
                       </td>
                     </tr>

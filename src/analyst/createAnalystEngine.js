@@ -7,6 +7,8 @@ import {
   fmtInt,
   getDayMetadata,
   getShortLeaderName,
+  getMaxValidConversion,
+  isTrafficValidForConversion,
 } from '../data';
 import { KPI_COACH_CONFIG } from './coachBank';
 
@@ -60,9 +62,9 @@ export function createAnalystEngine({
       b.salesLY += st.salesLY || 0;
       b.units += st.units || 0;
       b.tickets += st.tickets || 0;
-      if ((st.traffic || 0) > 0) {
-        b.sensorTickets += st.tickets || 0;
-        b.sensorTraffic += st.traffic || 0;
+      if ((st.sTraffic || 0) > 0) {
+        b.sensorTickets += st.sTickets || 0;
+        b.sensorTraffic += st.sTraffic || 0;
       }
       b.impactNet += st.impactNet || 0;
     });
@@ -106,13 +108,14 @@ export function createAnalystEngine({
     if (!Array.isArray(storeRows)) {
       return {
         label: st.name,
-        hasSensor: st.hasSensor || st.traffic > 0,
+        hasSensor: st.hasSensor || st.sTraffic > 0,
         series: [],
         storeObj: st,
         missingRecords: true,
       };
     }
 
+    const maxValidConv = getMaxValidConversion(config);
     let anyTraffic = false;
     const built = Array.from({ length: daysCount }, (_, idx) => {
       const day = idx + 1;
@@ -138,9 +141,10 @@ export function createAnalystEngine({
       const traffic = Number(r.traffic) || 0;
       const salesLY = Number(r.salesLY) || 0;
 
-      if (traffic > 0) anyTraffic = true;
-      const sensorTickets = traffic > 0 ? tickets : 0;
-      const sensorTraffic = traffic > 0 ? traffic : 0;
+      const validTraffic = isTrafficValidForConversion(tickets, traffic, maxValidConv);
+      if (validTraffic) anyTraffic = true;
+      const sensorTickets = validTraffic ? tickets : 0;
+      const sensorTraffic = validTraffic ? traffic : 0;
 
       return {
         ...meta,

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import {
   getDayMetadata,
+  getMaxValidConversion,
   fmtCOP,
   fmtCOPDecimals,
   fmtPct,
@@ -166,11 +167,21 @@ export default function TiendasTab() {
                           )}
                         </td>
                         <td className="py-2.5 px-2 text-right text-slate-950">{fmtPct(s.share, 1)}</td>
-                        <td className="py-2.5 px-2 text-right text-slate-950">
+                        <td className="py-2.5 px-2 text-right text-slate-950 whitespace-nowrap">
                           {s.conversion !== null ? (
                             fmtPct(s.conversion, 1)
                           ) : (
                             <span className="text-[11px] font-semibold text-slate-500">N/A</span>
+                          )}
+                          {s.excludedTrafficDays > 0 && (
+                            <span
+                              title={`${s.excludedTrafficDays} día(s) con tráfico atípico (> ${getMaxValidConversion(
+                                config
+                              )}%) excluidos de conversión · Validar sensor`}
+                              className="ml-1 inline-block px-1.5 py-0.5 rounded-full bg-rose-100 text-[#E11D48] border border-rose-300 text-[9.5px] font-extrabold"
+                            >
+                              ! {s.excludedTrafficDays}d
+                            </span>
                           )}
                         </td>
                         <td className="py-2.5 px-2 text-right text-slate-950">{fmtDec(s.apf, 2)}</td>
@@ -538,17 +549,35 @@ export default function TiendasTab() {
                             }`}
                           />
                         </td>
-                        <td className="py-1.5 px-1.5 text-right bg-sky-50/40">
+                        <td
+                          className={`py-1.5 px-1.5 text-right ${
+                            row.trafficOutlier ? 'bg-rose-100/80' : 'bg-sky-50/40'
+                          }`}
+                        >
                           <input
                             type="number"
                             min="0"
                             readOnly={!isAdminUnlocked}
                             value={row.traffic || ''}
                             placeholder="0"
+                            title={
+                              row.trafficOutlier
+                                ? `Tráfico por validar: arroja ${fmtPct(
+                                    row.rawConv,
+                                    1
+                                  )} (supera el máximo real de ${getMaxValidConversion(
+                                    config
+                                  )}%). Excluido del cálculo de conversión.`
+                                : undefined
+                            }
                             onChange={(e) =>
                               handleStoreCellEdit(row.storeId, row.idx, 'traffic', e.target.value)
                             }
-                            className="w-16 text-right px-1.5 py-0.5 bg-sky-50/60 border border-sky-200 rounded font-bold text-slate-950"
+                            className={`w-16 text-right px-1.5 py-0.5 rounded font-bold ${
+                              row.trafficOutlier
+                                ? 'bg-rose-50 border-2 border-[#E11D48] text-[#E11D48] font-black'
+                                : 'bg-sky-50/60 border border-sky-200 text-slate-950'
+                            }`}
                           />
                         </td>
                         <td className="py-1.5 px-1.5 text-right bg-indigo-50/40">
@@ -566,8 +595,21 @@ export default function TiendasTab() {
                           />
                         </td>
                         <td className="py-1.5 px-2 text-right font-bold text-slate-950">{fmtPct(row.comp, 1)}</td>
-                        <td className="py-1.5 px-2 text-right text-slate-950">
-                          {row.conv !== null ? fmtPct(row.conv, 1) : 'N/A'}
+                        <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                          {row.trafficOutlier ? (
+                            <span
+                              title={`Excluido por superar el máximo real de ${getMaxValidConversion(
+                                config
+                              )}% (${fmtPct(row.rawConv, 1)}). Valida el tráfico en rojo.`}
+                              className="inline-block px-1.5 py-0.5 rounded bg-rose-100 text-[#E11D48] border border-rose-300 text-[10px] font-extrabold"
+                            >
+                              Excl. ({fmtPct(row.rawConv, 1)})
+                            </span>
+                          ) : row.conv !== null ? (
+                            <span className="text-slate-950">{fmtPct(row.conv, 1)}</span>
+                          ) : (
+                            <span className="text-slate-500">N/A</span>
+                          )}
                         </td>
                         <td className="py-1.5 px-2 text-right text-slate-950">{fmtDec(row.apf, 2)}</td>
                         <td className="py-1.5 px-2 text-right text-slate-950 whitespace-nowrap">

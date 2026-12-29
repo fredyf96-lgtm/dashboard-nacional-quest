@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Play, Pause, RotateCcw } from 'lucide-react';
-import { getShortLeaderName } from './data';
+import {
+  getShortLeaderName,
+  getMaxValidConversion,
+  isTrafficValidForConversion,
+} from './data';
 
 export function useChartReplay(startDay, endDay, stepMs = 380) {
   const safeStart = Math.max(1, Number(startDay) || 1);
@@ -232,16 +236,18 @@ export function computeRankingReplayData({
           if (!r) continue;
           const rSales = Number(r.sales) || 0;
           const rSalesLY = Number(r.salesLY) || 0;
+          const rTickets = Number(r.tickets) || 0;
+          const rTraffic = Number(r.traffic) || 0;
           b.ppto += Number(r.ppto) || 0;
           b.sales += rSales;
           b.units += Number(r.units) || 0;
-          b.tickets += Number(r.tickets) || 0;
+          b.tickets += rTickets;
           b.salesLY += rSalesLY;
           stSales += rSales;
           stSalesLY += rSalesLY;
-          if ((Number(r.traffic) || 0) > 0) {
-            b.sensorTickets += Number(r.tickets) || 0;
-            b.sensorTraffic += Number(r.traffic) || 0;
+          if (isTrafficValidForConversion(rTickets, rTraffic, getMaxValidConversion(config))) {
+            b.sensorTickets += rTickets;
+            b.sensorTraffic += rTraffic;
           }
         }
         if (stSalesLY > 0) {
@@ -259,6 +265,7 @@ export function computeRankingReplayData({
         .sort((a, b) => b.valor - a.valor);
     }
 
+    const maxValidConv = getMaxValidConversion(config);
     return (visibleStores || [])
       .map((st) => {
         const rows = recordsStores?.[st.id] || [];
@@ -275,14 +282,16 @@ export function computeRankingReplayData({
           if (dailyAll?.[idx] && !dailyAll[idx].matchesFilter) continue;
           const r = rows[idx];
           if (!r) continue;
+          const rTickets = Number(r.tickets) || 0;
+          const rTraffic = Number(r.traffic) || 0;
           agg.ppto += Number(r.ppto) || 0;
           agg.sales += Number(r.sales) || 0;
           agg.units += Number(r.units) || 0;
-          agg.tickets += Number(r.tickets) || 0;
+          agg.tickets += rTickets;
           agg.salesLY += Number(r.salesLY) || 0;
-          if ((Number(r.traffic) || 0) > 0) {
-            agg.sensorTickets += Number(r.tickets) || 0;
-            agg.sensorTraffic += Number(r.traffic) || 0;
+          if (isTrafficValidForConversion(rTickets, rTraffic, maxValidConv)) {
+            agg.sensorTickets += rTickets;
+            agg.sensorTraffic += rTraffic;
           }
         }
         const fullLabel = config?.storeNames?.[st.id] || st.name || st.id;

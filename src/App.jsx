@@ -56,6 +56,8 @@ import {
   parseDailySalesReportFromExcel,
   fmtMillions,
   fmtInt,
+  getMaxValidConversion,
+  isTrafficOutlier,
 } from './data';
 import { useCloudSync } from './useCloudSync';
 import { FIRESTORE_RULES_SNIPPET } from './config/firestoreRules';
@@ -882,6 +884,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       ...config,
       managerName: (config.managerName || 'Clara').trim(),
       managerPhone: String(config.managerPhone || '').trim(),
+      maxValidConversion: getMaxValidConversion(config),
       storesList: cleanStoresList,
       storeNames: cleanNames,
       storeCanals: cleanCanals,
@@ -910,6 +913,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
           managerName: nextConfig.managerName,
           managerPhone: nextConfig.managerPhone,
           targetConversion: nextConfig.targetConversion,
+          maxValidConversion: nextConfig.maxValidConversion,
           targetAPF: nextConfig.targetAPF,
           targetPPF: nextConfig.targetPPF,
           storesList: cleanStoresList,
@@ -1716,6 +1720,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
 
   const capturaStoreRows = useMemo(() => {
     const stRows = records.stores[capturaStore] || [];
+    const maxValidConv = getMaxValidConversion(config);
     return Array.from({ length: daysCount }, (_, idx) => {
       const day = idx + 1;
       const meta = getDayMetadata(
@@ -1737,6 +1742,10 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       const rTrafficLY = Number(r.trafficLY) || 0;
       const complianceDay = rPpto > 0 ? (rSales / rPpto) * 100 : 0;
       const varYoY = rSalesLY > 0 ? ((rSales - rSalesLY) / rSalesLY) * 100 : 0;
+      const rawConv = rTraffic > 0 ? (rTickets / rTraffic) * 100 : null;
+      const trafficOutlier = isTrafficOutlier(rTickets, rTraffic, maxValidConv);
+      const rawConvLY = rTrafficLY > 0 ? (rTicketsLY / rTrafficLY) * 100 : null;
+      const trafficLYOutlier = isTrafficOutlier(rTicketsLY, rTrafficLY, maxValidConv);
       return {
         ...meta,
         day,
@@ -1753,6 +1762,10 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
         idx,
         complianceDay,
         varYoY,
+        rawConv,
+        trafficOutlier,
+        rawConvLY,
+        trafficLYOutlier,
       };
     }).filter((row) => matchesEventFilter(row, activationFilter));
   }, [records.stores, capturaStore, daysCount, config, eventsMap, activationFilter]);
@@ -1766,6 +1779,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     );
     const minDay = storeDetailIsCutoffOnly ? effectiveCutoffDay : effectiveStartDay;
     const maxDay = effectiveCutoffDay;
+    const maxValidConv = getMaxValidConversion(config);
 
     return targetStores.flatMap((st) => {
       const stCanal = config.storeCanals?.[st.id] || st.canal;
@@ -1785,7 +1799,9 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
             eventsMap
           );
           const comp = rPpto > 0 ? (rSales / rPpto) * 100 : 0;
-          const conv = rTraffic > 0 ? (rTickets / rTraffic) * 100 : null;
+          const rawConv = rTraffic > 0 ? (rTickets / rTraffic) * 100 : null;
+          const trafficOutlier = isTrafficOutlier(rTickets, rTraffic, maxValidConv);
+          const conv = trafficOutlier ? null : rawConv;
           const apf = rTickets > 0 ? rUnits / rTickets : 0;
           const ppf = rTickets > 0 ? rSales / rTickets : 0;
           const ppa = rUnits > 0 ? rSales / rUnits : 0;
@@ -1812,6 +1828,8 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
             hasActivation: meta.hasActivation,
             comp,
             conv,
+            rawConv,
+            trafficOutlier,
             apf,
             ppf,
             ppa,

@@ -91,6 +91,10 @@ export function buildGlobalPayload(cfg) {
     managerName: cfg.managerName ?? INITIAL_CONFIG.managerName,
     managerPhone: String(cfg.managerPhone || ''),
     targetConversion: Number(cfg.targetConversion) || INITIAL_CONFIG.targetConversion,
+    maxValidConversion:
+      Number(cfg.maxValidConversion) > 0
+        ? Number(cfg.maxValidConversion)
+        : INITIAL_CONFIG.maxValidConversion,
     targetAPF: Number(cfg.targetAPF) || INITIAL_CONFIG.targetAPF,
     targetPPF: Number(cfg.targetPPF) || INITIAL_CONFIG.targetPPF,
     holidays: Array.isArray(cfg.holidays) ? cfg.holidays : [],

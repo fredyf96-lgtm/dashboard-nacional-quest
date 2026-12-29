@@ -93,6 +93,32 @@ export default function PerdidaTab() {
                   </div>
 
                   <div>
+                    <label className="block text-xs font-bold text-rose-900 mb-1">
+                      Conversión máxima real justificada (% · tope validación)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      max="100"
+                      readOnly={!isAdminUnlocked}
+                      value={config.maxValidConversion ?? 30}
+                      onChange={(e) => {
+                        if (!isAdminUnlocked) return;
+                        const val = Number(e.target.value);
+                        setConfig({
+                          ...config,
+                          maxValidConversion: Number.isFinite(val) && val > 0 ? val : 30,
+                        });
+                      }}
+                      className="w-full px-3 py-2 bg-rose-50/60 border border-rose-200 rounded-lg font-extrabold text-slate-950"
+                    />
+                    <p className="text-[10.5px] text-slate-600 mt-1">
+                      Datos de tráfico que superen este tope se excluyen de conversión y quedan en rojo para validar.
+                    </p>
+                  </div>
+
+                  <div>
                     <label className="block text-xs font-bold text-slate-950 mb-1">
                       APF deseado (Artículos por factura)
                     </label>

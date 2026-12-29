@@ -139,10 +139,17 @@ export default function DashboardTab() {
                     : 'bg-rose-50 text-[#E11D48]'
                 }`}
               >
-                <span>
-                  {analytics.warnings.length === 0
-                    ? `Controles: OK (${analytics.activeStores.length} tiendas · Conversión calculada solo sobre PDV con entradas > 0)`
-                    : `Controles: ${analytics.warnings.length} alerta(s) de captura`}
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span>
+                    {analytics.warnings.length === 0
+                      ? `Controles: OK (${analytics.activeStores.length} tiendas · Conversión calculada solo sobre tráfico válido ≤ ${analytics.maxValidConversion}%)`
+                      : `Controles: ${analytics.warnings.length} alerta(s) de captura`}
+                  </span>
+                  {analytics.excludedTrafficCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-100 text-[#E11D48] border border-rose-300 text-[10px] font-extrabold">
+                      {analytics.excludedTrafficCount} tráfico(s) &gt; {analytics.maxValidConversion}% excluidos (validar en rojo)
+                    </span>
+                  )}
                 </span>
                 <span className="text-[10.5px] sm:text-[11px] font-semibold text-slate-950">
                   Vista: {startDateFormatted} al {cutoffDateFormatted}
