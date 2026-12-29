@@ -122,11 +122,11 @@ export default function LiveViewersBadge({
                   setOpen(false);
                   onChangeEmail();
                 }}
-                className="inline-flex items-center gap-1 text-slate-700 hover:text-[#E11D48] font-extrabold shrink-0 cursor-pointer"
-                title="Cambiar correo corporativo en este dispositivo"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-[#E11D48] font-extrabold shrink-0 cursor-pointer"
+                title="Salir y cerrar acceso en este dispositivo"
               >
                 <LogOut className="w-3 h-3" />
-                <span>Cambiar</span>
+                <span>Salir</span>
               </button>
             )}
           </div>

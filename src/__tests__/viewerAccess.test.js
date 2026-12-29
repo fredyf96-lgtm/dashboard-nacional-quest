@@ -24,19 +24,26 @@ describe('Acceso corporativo @quest.com.co y presencia en vivo', () => {
     expect(normalizeViewerEmail('  Fredy@Quest.Com.Co ')).toBe('fredy@quest.com.co');
   });
 
-  it('filtra dispositivos activos por TTL y cuenta correos únicos correctamente', () => {
+  it('deduplica múltiples ingresos desde el mismo celular y conserva dispositivos distintos (Celular + PC)', () => {
     const now = 1_700_000_000_000;
     const sampleDocs = [
-      { sessionId: 'dev_1', email: 'fredy@quest.com.co', online: true, lastSeenMs: now - 10_000 },
-      { sessionId: 'dev_2', email: 'fredy@quest.com.co', online: true, lastSeenMs: now - 25_000 },
-      { sessionId: 'dev_3', email: 'clara@quest.com.co', online: true, lastSeenMs: now - 5_000 },
-      { sessionId: 'dev_old', email: 'viejo@quest.com.co', online: true, lastSeenMs: now - 120_000 },
-      { sessionId: 'dev_off', email: 'salio@quest.com.co', online: false, lastSeenMs: now - 2_000 },
+      // Mismo correo entrando 3 veces desde Celular -> debe contar como 1 solo dispositivo
+      { sessionId: 'dev_cel_1', email: 'fredy@quest.com.co', deviceType: 'Celular', online: true, lastSeenMs: now - 30_000 },
+      { sessionId: 'dev_cel_2', email: 'fredy@quest.com.co', deviceType: 'Celular', online: true, lastSeenMs: now - 10_000 },
+      { sessionId: 'dev_cel_3', email: 'FREDY@quest.com.co', deviceType: 'Celular', online: true, lastSeenMs: now - 45_000 },
+      // Mismo correo desde PC -> sí cuenta como otro dispositivo
+      { sessionId: 'dev_pc_1', email: 'fredy@quest.com.co', deviceType: 'PC', online: true, lastSeenMs: now - 15_000 },
+      // Otro correo desde Celular -> sí cuenta
+      { sessionId: 'dev_clara', email: 'clara@quest.com.co', deviceType: 'Celular', online: true, lastSeenMs: now - 5_000 },
+      // Expirado y desconectado -> se ignoran
+      { sessionId: 'dev_old', email: 'viejo@quest.com.co', deviceType: 'Celular', online: true, lastSeenMs: now - 120_000 },
+      { sessionId: 'dev_off', email: 'salio@quest.com.co', deviceType: 'PC', online: false, lastSeenMs: now - 2_000 },
     ];
 
     const res = filterActiveViewers(sampleDocs, now, 95_000);
     expect(res.activeCount).toBe(3);
     expect(res.uniqueEmailsCount).toBe(2);
-    expect(res.viewers[0].sessionId).toBe('dev_3');
+    expect(res.viewers[0].sessionId).toBe('dev_clara');
+    expect(res.viewers.find((v) => v.deviceType === 'Celular' && v.email === 'fredy@quest.com.co')?.sessionId).toBe('dev_cel_2');
   });
 });

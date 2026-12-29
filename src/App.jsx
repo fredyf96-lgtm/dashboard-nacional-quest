@@ -22,6 +22,7 @@ import {
   Lock,
   Unlock,
   MapPin,
+  LogOut,
 } from 'lucide-react';
 import {
   STORAGE_KEY_PREFIX,
@@ -2229,6 +2230,13 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     forceSyncNow,
   };
 
+  const handleSignOutViewer = async () => {
+    setFilesMenuOpen(false);
+    await livePresence.leavePresenceNow();
+    if (isAdminUnlocked) handleLockAdmin();
+    onChangeViewerEmail();
+  };
+
   return (
     <DashboardContext.Provider value={dashboardContextValue}>
     <div className="min-h-screen bg-[#F8FAFC] text-slate-950 font-sans pb-24 tabular-nums">
@@ -2377,11 +2385,11 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
                 viewers={livePresence.viewers}
                 currentSessionId={livePresence.currentSessionId}
                 viewerEmail={viewerEmail}
-                onChangeEmail={onChangeViewerEmail}
+                onChangeEmail={handleSignOutViewer}
               />
             </div>
 
-            {/* DERECHA: CANDADO PIN + CARGUE EXCEL + LIMPIAR + CARPETA */}
+            {/* DERECHA: CANDADO PIN + CARGUE EXCEL + LIMPIAR + CARPETA + SALIR */}
             <div className="flex items-center gap-1 sm:gap-1.5 relative shrink-0">
               <button
                 type="button"
@@ -2448,6 +2456,17 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
                 title="Carpeta de exportaciones y respaldos (CSV / JSON)"
               >
                 <Folder className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSignOutViewer}
+                className="inline-flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-extrabold bg-rose-50 hover:bg-rose-100 text-[#E11D48] border border-rose-200 transition-colors cursor-pointer"
+                title={`Salir (${viewerEmail})`}
+                aria-label="Salir del tablero"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Salir</span>
               </button>
 
               {filesMenuOpen && (

@@ -1,6 +1,6 @@
 export const ALLOWED_EMAIL_DOMAIN = 'quest.com.co';
 export const VIEWER_EMAIL_STORAGE_KEY = 'quest_dashboard_viewer_email_v1';
-export const VIEWER_SESSION_STORAGE_KEY = 'quest_dashboard_presence_session_v1';
+export const VIEWER_DEVICE_STORAGE_KEY = 'quest_dashboard_device_id_v1';
 export const PRESENCE_ACTIVE_TTL_MS = 95_000;
 export const PRESENCE_STALE_DELETE_MS = 15 * 60 * 1000;
 
@@ -53,15 +53,19 @@ export function clearViewerEmail() {
   }
 }
 
+/**
+ * Mantiene un identificador persistente por dispositivo en localStorage para que
+ * reabrir el enlace desde el mismo celular o PC no duplique usuarios en línea.
+ */
 export function getOrCreatePresenceSessionId() {
   try {
-    let existing = sessionStorage.getItem(VIEWER_SESSION_STORAGE_KEY);
+    let existing = localStorage.getItem(VIEWER_DEVICE_STORAGE_KEY);
     if (existing && /^[a-z0-9_-]{8,48}$/i.test(existing)) {
       return existing;
     }
     const rnd = Math.random().toString(36).slice(2, 10);
     existing = `dev_${Date.now().toString(36)}_${rnd}`;
-    sessionStorage.setItem(VIEWER_SESSION_STORAGE_KEY, existing);
+    localStorage.setItem(VIEWER_DEVICE_STORAGE_KEY, existing);
     return existing;
   } catch {
     return `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -92,10 +96,11 @@ export const TAB_DISPLAY_LABELS = {
 };
 
 /**
- * Filtra únicamente dispositivos con pulso reciente dentro del TTL y ordena por actividad.
+ * Filtra dispositivos con pulso reciente dentro del TTL y deduplica por
+ * correo + tipo de dispositivo para evitar duplicados al reabrir el enlace en el mismo celular.
  */
 export function filterActiveViewers(docs, nowMs = Date.now(), ttlMs = PRESENCE_ACTIVE_TTL_MS) {
-  const active = (Array.isArray(docs) ? docs : [])
+  const sortedActive = (Array.isArray(docs) ? docs : [])
     .filter((item) => {
       if (!item || item.online === false) return false;
       const lastSeen = Number(item.lastSeenMs) || 0;
@@ -104,13 +109,25 @@ export function filterActiveViewers(docs, nowMs = Date.now(), ttlMs = PRESENCE_A
     })
     .sort((a, b) => (Number(b.lastSeenMs) || 0) - (Number(a.lastSeenMs) || 0));
 
+  const seenKeys = new Set();
+  const deduped = [];
+
+  sortedActive.forEach((item) => {
+    const normEmail = normalizeViewerEmail(item.email);
+    const devType = String(item.deviceType || 'PC').trim().toLowerCase();
+    const dedupKey = normEmail ? `${normEmail}::${devType}` : item.sessionId || item.id;
+    if (seenKeys.has(dedupKey)) return;
+    seenKeys.add(dedupKey);
+    deduped.push(item);
+  });
+
   const uniqueEmails = new Set(
-    active.map((v) => normalizeViewerEmail(v.email)).filter(Boolean)
+    deduped.map((v) => normalizeViewerEmail(v.email)).filter(Boolean)
   );
 
   return {
-    activeCount: active.length,
+    activeCount: deduped.length,
     uniqueEmailsCount: uniqueEmails.size,
-    viewers: active,
+    viewers: deduped,
   };
 }
