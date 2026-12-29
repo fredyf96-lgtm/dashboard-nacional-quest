@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Save,
   Calendar,
@@ -7,6 +7,8 @@ import {
   Zap,
   Phone,
   UserCheck,
+  Users,
+  ChevronDown,
   Lock,
   Search,
 } from 'lucide-react';
@@ -17,6 +19,7 @@ import SortTh from '../../components/common/SortTh';
 import { useDashboard } from '../../context/DashboardContext';
 
 export default function ParametrosTab() {
+  const [showLeaderPhones, setShowLeaderPhones] = useState(false);
   const {
     activeCatalogStores,
     daysCount,
@@ -35,6 +38,7 @@ export default function ParametrosTab() {
     handleUpdateStoreLeader,
     handleUpdateStoreName,
     handleUpdateStorePhone,
+    handleUpdateLeaderPhone,
     handleCommitStoreCodeRename,
     handleSaveAllParams,
     paramsFilteredStores,
@@ -202,6 +206,60 @@ export default function ParametrosTab() {
                       />
                     </div>
                   </div>
+                </div>
+
+                {/* CONTACTOS WHATSAPP JEFES DE ZONA */}
+                <div className="rounded-xl bg-teal-50/55 border border-teal-200 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowLeaderPhones((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-teal-100/50 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-teal-900">
+                      <Users className="w-4 h-4 text-[#0D9488]" />
+                      <span>WhatsApp Jefes de Zona ({allLeadersList.length})</span>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-teal-700 transition-transform ${
+                        showLeaderPhones ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {showLeaderPhones && (
+                    <div className="px-3.5 pb-3.5 pt-1 space-y-2 border-t border-teal-200/70 max-h-[260px] overflow-y-auto">
+                      <p className="text-[11px] text-slate-600">
+                        Guarda el número de cada jefe de zona para abrir su chat directamente al enviar su resumen ejecutivo.
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {allLeadersList.map((ld) => (
+                          <div
+                            key={ld}
+                            className="bg-white rounded-lg border border-teal-200/80 p-2 space-y-1"
+                          >
+                            <div
+                              className="text-[11px] font-extrabold text-slate-900 truncate"
+                              title={ld}
+                            >
+                              {ld}
+                            </div>
+                            <div className="relative">
+                              <Phone className="w-3 h-3 text-teal-700 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="tel"
+                                readOnly={!isAdminUnlocked}
+                                value={config.leaderPhones?.[ld] || ''}
+                                onChange={(e) =>
+                                  handleUpdateLeaderPhone(ld, e.target.value)
+                                }
+                                placeholder="Ej. 3001234567"
+                                className="w-full pl-6 pr-2 py-1 bg-teal-50/40 border border-teal-200 rounded-md font-bold text-[11px] text-slate-950"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* FORMULARIO PARA AGREGAR NUEVA TIENDA */}

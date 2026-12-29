@@ -316,3 +316,382 @@ export function buildStoreWhatsAppMessage(
 
     return lines.join('\n');
 }
+
+export function buildLeaderWhatsAppMessage(
+  leaderObj,
+  {
+    leaderStores = [],
+    config,
+    analytics,
+    dateRangeLabel,
+    cutoffDateFormatted,
+    activeMonthName,
+    activationFilterLabel = '',
+  }
+) {
+  const prevYear = (Number(config?.year) || 2026) - 1;
+  const stores = Array.isArray(leaderStores) ? leaderStores : [];
+  const leaderName =
+    (leaderObj?.shortName || leaderObj?.leader || 'Jefe de Zona').trim();
+
+  const monthPptoZone = stores.reduce(
+    (acc, st) => acc + (Number(st.monthPptoStore) || 0),
+    0
+  );
+  const ppto =
+    stores.length > 0
+      ? stores.reduce((acc, st) => acc + (Number(st.ppto) || 0), 0)
+      : Number(leaderObj?.ppto) || 0;
+  const sales =
+    stores.length > 0
+      ? stores.reduce((acc, st) => acc + (Number(st.sales) || 0), 0)
+      : Number(leaderObj?.sales) || 0;
+  const cutoffSalesZone = stores.reduce(
+    (acc, st) => acc + (Number(st.cutoffSales) || 0),
+    0
+  );
+  const cutoffPptoZone = stores.reduce(
+    (acc, st) => acc + (Number(st.cutoffPpto) || 0),
+    0
+  );
+  const compliance = ppto > 0 ? (sales / ppto) * 100 : 0;
+  const debt = sales - ppto;
+
+  const comparableStores = stores.filter((st) => (Number(st.salesLY) || 0) > 0);
+  const newStores = stores.filter(
+    (st) => (Number(st.salesLY) || 0) <= 0 && (Number(st.sales) || 0) !== 0
+  );
+  const comparableSales = comparableStores.reduce(
+    (acc, st) => acc + (Number(st.sales) || 0),
+    0
+  );
+  const salesLY = comparableStores.reduce(
+    (acc, st) => acc + (Number(st.salesLY) || 0),
+    0
+  );
+  const units = stores.reduce((acc, st) => acc + (Number(st.units) || 0), 0);
+  const tickets = stores.reduce(
+    (acc, st) => acc + (Number(st.tickets) || 0),
+    0
+  );
+  const compUnits = comparableStores.reduce(
+    (acc, st) => acc + (Number(st.units) || 0),
+    0
+  );
+  const unitsLY = comparableStores.reduce(
+    (acc, st) => acc + (Number(st.unitsLY) || 0),
+    0
+  );
+  const compTickets = comparableStores.reduce(
+    (acc, st) => acc + (Number(st.tickets) || 0),
+    0
+  );
+  const ticketsLY = comparableStores.reduce(
+    (acc, st) => acc + (Number(st.ticketsLY) || 0),
+    0
+  );
+
+  const sTickets = stores.reduce(
+    (acc, st) => acc + (Number(st.sTickets) || 0),
+    0
+  );
+  const sTraffic = stores.reduce(
+    (acc, st) => acc + (Number(st.sTraffic) || 0),
+    0
+  );
+
+  const hasConv = sTraffic > 0;
+  const conversion = hasConv ? (sTickets / sTraffic) * 100 : null;
+  const apf = tickets > 0 ? units / tickets : 0;
+  const ppf = tickets > 0 ? sales / tickets : 0;
+  const ppa = units > 0 ? sales / units : 0;
+  const compPPF = compTickets > 0 ? comparableSales / compTickets : 0;
+  const ppfLY = ticketsLY > 0 ? salesLY / ticketsLY : 0;
+
+  const varSalesYoY =
+    salesLY > 0 ? ((comparableSales - salesLY) / salesLY) * 100 : null;
+  const varUnitsYoY =
+    unitsLY > 0 ? ((compUnits - unitsLY) / unitsLY) * 100 : null;
+  const varTicketsYoY =
+    ticketsLY > 0 ? ((compTickets - ticketsLY) / ticketsLY) * 100 : null;
+  const varPPFYoY = ppfLY > 0 ? ((compPPF - ppfLY) / ppfLY) * 100 : null;
+
+  const impactConv = stores.reduce(
+    (acc, st) => acc + (Number(st.impactConv) || 0),
+    0
+  );
+  const impactAPF = stores.reduce(
+    (acc, st) => acc + (Number(st.impactAPF) || 0),
+    0
+  );
+  const impactPPF = stores.reduce(
+    (acc, st) => acc + (Number(st.impactPPF) || 0),
+    0
+  );
+  const impactNet = stores.reduce(
+    (acc, st) => acc + (Number(st.impactNet) || 0),
+    0
+  );
+
+  const zoneLevers = [
+    ...(hasConv ? [{ name: 'Conversión', impact: impactConv }] : []),
+    { name: 'APF', impact: impactAPF },
+    { name: 'PPF', impact: impactPPF },
+  ]
+    .filter((lv) => lv.impact < 0)
+    .sort((a, b) => a.impact - b.impact);
+  const topZoneLever = zoneLevers[0] || null;
+
+  const newStoresNote =
+    newStores.length > 0
+      ? ` · Comp. (excl. ${newStores.length} nueva${
+          newStores.length === 1 ? '' : 's'
+        })`
+      : '';
+
+  const yoyDetails = [];
+  if (varUnitsYoY !== null) yoyDetails.push(`Unds *${fmtPct(varUnitsYoY, 1, true)}*`);
+  if (varTicketsYoY !== null) yoyDetails.push(`Fact *${fmtPct(varTicketsYoY, 1, true)}*`);
+  if (varPPFYoY !== null) yoyDetails.push(`PPF *${fmtPct(varPPFYoY, 1, true)}*`);
+
+  const yoyZoneLine =
+    salesLY > 0
+      ? `• Crecimiento vs ${prevYear}: *${fmtPct(
+          varSalesYoY,
+          1,
+          true
+        )}* (${fmtMillions(comparableSales, 1)} vs ${fmtMillions(
+          salesLY,
+          1
+        )}${newStoresNote})${
+          yoyDetails.length > 0 ? ` · ${yoyDetails.join(' | ')}` : ''
+        }`
+      : newStores.length > 0
+      ? `• Crecimiento vs ${prevYear}: *Tiendas Nuevas* (sin base ${prevYear})`
+      : `• Crecimiento vs ${prevYear}: *Sin base ${prevYear} cargada*`;
+
+  const getLeverDetailTxt = (st) => {
+    if (!st.topLosingLever) return '';
+    if (st.topLosingLever.name === 'Conversión') {
+      return `Conv ${fmtPct(st.conversion || 0, 1)} vs ${fmtPct(
+        config.targetConversion,
+        1
+      )}`;
+    }
+    if (st.topLosingLever.name === 'APF') {
+      return `APF ${fmtDec(st.apf, 2)} vs ${fmtDec(config.targetAPF, 2)}`;
+    }
+    return `PPF ${fmtCOP(st.ppf)} vs ${fmtCOP(config.targetPPF)}`;
+  };
+
+  // 3. FELICITACIONES: Tiendas que crecen vs LY (y/o cumplen >= 100%)
+  const growingStores = comparableStores
+    .filter((st) => (Number(st.varSalesYoY) || 0) > 0)
+    .sort((a, b) => b.varSalesYoY - a.varSalesYoY);
+  const compliantStores = stores
+    .filter((st) => st.ppto > 0 && st.compliance >= 100)
+    .sort((a, b) => b.compliance - a.compliance);
+
+  const congratsLines = [];
+  if (growingStores.length > 0) {
+    growingStores.slice(0, 5).forEach((st) => {
+      congratsLines.push(
+        `🏆 *${st.name}*: Crec. *${fmtPct(st.varSalesYoY, 1, true)}* | Cump. *${fmtPct(
+          st.compliance,
+          1
+        )}* (${fmtMillions(st.sales, 1)})`
+      );
+    });
+    if (growingStores.length > 5) {
+      congratsLines.push(
+        `• ¡Y *+${growingStores.length - 5} tienda(s) más* creciendo vs ${prevYear}!`
+      );
+    }
+  } else if (compliantStores.length > 0) {
+    compliantStores.slice(0, 5).forEach((st) => {
+      congratsLines.push(
+        `🏆 *${st.name}*: Cump. *${fmtPct(st.compliance, 1)}* (${fmtMillions(
+          st.debt,
+          1,
+          true
+        )} vs Ppto)`
+      );
+    });
+  } else {
+    const topCompFallback = [...stores]
+      .filter((st) => st.ppto > 0)
+      .sort((a, b) => b.compliance - a.compliance)
+      .slice(0, 2);
+    if (topCompFallback.length > 0) {
+      topCompFallback.forEach((st) => {
+        congratsLines.push(
+          `⭐ *${st.name}* lidera la zona con *${fmtPct(
+            st.compliance,
+            1
+          )}* de cumplimiento (${fmtMillions(st.sales, 1)}).`
+        );
+      });
+    } else {
+      congratsLines.push(`• Sin tiendas con crecimiento o cumplimiento registrado aún.`);
+    }
+  }
+
+  if (newStores.length > 0) {
+    const newNames = newStores
+      .slice(0, 3)
+      .map((st) => `*${st.name}* (${fmtMillions(st.sales, 1)})`)
+      .join(', ');
+    congratsLines.push(
+      `🆕 Tienda${newStores.length === 1 ? '' : 's'} nueva${
+        newStores.length === 1 ? '' : 's'
+      }: ${newNames}${newStores.length > 3 ? ` +${newStores.length - 3} más` : ''}`
+    );
+  }
+
+  // 4. FOCO PRIORITARIO: Tiendas que decrecen vs LY y/o con mayor deuda vs Ppto
+  const decreasingStores = comparableStores
+    .filter((st) => (Number(st.varSalesYoY) || 0) < 0)
+    .sort((a, b) => a.varSalesYoY - b.varSalesYoY);
+  const focusLines = [];
+  const listedFocusIds = new Set();
+
+  if (decreasingStores.length > 0) {
+    decreasingStores.slice(0, 5).forEach((st) => {
+      listedFocusIds.add(st.id);
+      const leverTxt = st.topLosingLever
+        ? ` · Foco: *${st.topLosingLever.name}* (${getLeverDetailTxt(st)})`
+        : '';
+      focusLines.push(
+        `🔻 *${st.name}*: *${fmtPct(st.varSalesYoY, 1, true)}* vs ${prevYear} | Cump. *${fmtPct(
+          st.compliance,
+          1
+        )}* (${fmtMillions(st.debt, 1, true)})${leverTxt}`
+      );
+    });
+    if (decreasingStores.length > 5) {
+      focusLines.push(
+        `• (+${decreasingStores.length - 5} tienda(s) más decreciendo vs ${prevYear})`
+      );
+    }
+  } else if (comparableStores.length > 0) {
+    focusLines.push(`✓ ¡Excelente! Ninguna tienda comparable decrece vs ${prevYear}.`);
+  }
+
+  const extraDebtStores = stores
+    .filter((st) => st.ppto > 0 && st.debt < 0 && !listedFocusIds.has(st.id))
+    .sort((a, b) => a.debt - b.debt)
+    .slice(0, 3);
+
+  extraDebtStores.forEach((st) => {
+    const leverTxt = st.topLosingLever
+      ? ` · Foco: *${st.topLosingLever.name}* (${getLeverDetailTxt(st)})`
+      : '';
+    focusLines.push(
+      `⚠️ *${st.name}*: Cump. *${fmtPct(st.compliance, 1)}* (Deuda *${fmtMillions(
+        st.debt,
+        1,
+        true
+      )}*)${leverTxt}`
+    );
+  });
+
+  if (focusLines.length === 0) {
+    focusLines.push(`✓ ¡Todas las tiendas de la zona van al día en presupuesto y crecimiento!`);
+  }
+
+  // 5. ESTADO RÁPIDO TIENDA POR TIENDA
+  const storeQuickLines = [...stores]
+    .sort((a, b) => b.compliance - a.compliance || b.sales - a.sales)
+    .map((st) => {
+      const dot =
+        st.ppto <= 0
+          ? '⚪'
+          : st.compliance >= 100
+          ? '🟢'
+          : st.compliance >= 92
+          ? '🟡'
+          : '🔴';
+      const yoyTag =
+        st.salesLY > 0
+          ? `LY ${fmtPct(st.varSalesYoY, 1, true)}`
+          : st.isNewStore
+          ? 'Nueva'
+          : 'Sin LY';
+      return `${dot} *${st.name}*: *${fmtPct(st.compliance, 1)}* | ${fmtMillions(
+        st.sales,
+        1
+      )} | ${yoyTag}`;
+    });
+
+  const filterNote =
+    activationFilterLabel &&
+    !activationFilterLabel.toLowerCase().includes('sin filtro') &&
+    !activationFilterLabel.toLowerCase().includes('todos los días')
+      ? [`▪ Filtro activo: ${activationFilterLabel}`]
+      : [];
+
+  const closingLine =
+    compliance >= 100
+      ? `¡Felicitaciones por el resultado de la zona! Mantengamos el ritmo en las ganadoras y acompañemos de cerca las tiendas foco para cerrar aún más fuerte.`
+      : topZoneLever
+      ? `Enfoquemos plan de acción inmediato en las tiendas con oportunidad y en mejorar *${topZoneLever.name}* para recuperar la venta. ¡Vamos con toda!`
+      : `Enfoquemos seguimiento diario en las tiendas con mayor brecha para cerrar arriba de meta. ¡Vamos con toda!`;
+
+  const lines = [
+    `Hola *${leaderName}*,`,
+    `Te comparto el resumen ejecutivo de tu zona (*${stores.length} tienda${
+      stores.length === 1 ? '' : 's'
+    }*) del *${dateRangeLabel}* (${activeMonthName} ${config.year}).`,
+    ...filterNote,
+    ``,
+    `*1. RESUMEN EJECUTIVO DE TU ZONA*`,
+    `• Ppto Mes Zona: *${fmtMillions(monthPptoZone, 1)}* | Ppto Rango: *${fmtMillions(
+      ppto,
+      1
+    )}*`,
+    `• Venta Rango: *${fmtMillions(sales, 1)}* (*${fmtPct(compliance, 1)}* | ${
+      debt < 0 ? 'Deuda' : 'Colchón'
+    } *${fmtMillions(debt, 1, true)}*)`,
+    `• Día de corte (${cutoffDateFormatted}): Venta *${fmtMillions(
+      cutoffSalesZone,
+      1
+    )}* vs Ppto *${fmtMillions(cutoffPptoZone, 1)}*`,
+    yoyZoneLine,
+    ``,
+    `*2. KPIs PRINCIPALES Y OPORTUNIDAD*`,
+    hasConv
+      ? `• Conversión (con sensor): *${fmtPct(conversion, 1)}* (Meta: ${fmtPct(
+          config.targetConversion,
+          1
+        )}) -> *${fmtMillions(impactConv, 2, true)}*`
+      : `• Conversión: *N/A* (sin tráfico cargado)`,
+    `• APF (Art./Fact.): *${fmtDec(apf, 2)}* (Meta: ${fmtDec(
+      config.targetAPF,
+      2
+    )}) -> *${fmtMillions(impactAPF, 2, true)}*`,
+    `• PPF (Ticket Prom.): *${fmtCOP(ppf)}* (Meta: ${fmtCOP(
+      config.targetPPF
+    )}) -> *${fmtMillions(impactPPF, 2, true)}*`,
+    `• PPA: *${fmtCOP(ppa)}* (Meta: ${fmtCOP(
+      analytics?.ppaTarget || 0
+    )}) | Fact: *${fmtInt(tickets)}* · Unds: *${fmtInt(units)}*`,
+    `• Venta Perdida Neta Zona: *${fmtMillions(impactNet, 2, true)}* | Foco: ${
+      topZoneLever
+        ? `*${topZoneLever.name}* (*${fmtMillions(topZoneLever.impact, 2)}*)`
+        : `*En meta ✓*`
+    }`,
+    ``,
+    `*3. ¡FELICITACIONES! TIENDAS QUE CRECEN / DESTACAN*`,
+    ...congratsLines,
+    ``,
+    `*4. FOCO PRIORITARIO (DECRECIMIENTO / DEUDA)*`,
+    ...focusLines,
+    ...(storeQuickLines.length > 0
+      ? [``, `*5. ESTADO POR TIENDA (${stores.length} PDV)*`, ...storeQuickLines]
+      : []),
+    ``,
+    closingLine,
+  ];
+
+  return lines.join('\n');
+}

@@ -574,6 +574,7 @@ export const INITIAL_CONFIG = {
   storeCanals: initialStoreCanals,
   storeLeaders: initialStoreLeaders,
   storePhones: initialStorePhones,
+  leaderPhones: {},
 };
 
 export function normalizeWhatsAppPhone(rawPhone) {

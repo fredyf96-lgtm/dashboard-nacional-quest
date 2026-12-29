@@ -74,6 +74,14 @@ export function buildGlobalPayload(cfg) {
     storePhones[st.id] = st.phone || '';
   });
 
+  const leaderPhones = {};
+  if (cfg.leaderPhones && typeof cfg.leaderPhones === 'object') {
+    Object.entries(cfg.leaderPhones).forEach(([ld, ph]) => {
+      const cleanKey = String(ld || '').trim();
+      if (cleanKey) leaderPhones[cleanKey] = String(ph || '').trim();
+    });
+  }
+
   return {
     docType: 'global_config',
     zoneCode: cfg.zoneCode || INITIAL_CONFIG.zoneCode,
@@ -91,6 +99,7 @@ export function buildGlobalPayload(cfg) {
     storeCanals,
     storeLeaders,
     storePhones,
+    leaderPhones,
   };
 }
 
