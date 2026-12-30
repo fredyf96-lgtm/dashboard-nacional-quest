@@ -49,6 +49,7 @@ import { CLIMATE_CATALOG, CLIMATE_INFO } from '../../config/colombiaGeo';
 import {
   ALL_FILTER,
   isFilterActive,
+  matchesMultiFilter,
   formatMultiFilterSummary,
   getSingleIncludedItem,
 } from '../../utils/multiFilter';
@@ -114,10 +115,10 @@ function StatusPill({ status }) {
 }
 
 function SortTh({ label, sortKey, sortHook, align = 'right', className = '' }) {
-  const active = sortHook.sortConfig?.key === sortKey;
+  const active = sortHook?.sortCfg?.key === sortKey;
   return (
     <th
-      onClick={() => sortHook.requestSort(sortKey)}
+      onClick={() => sortHook?.toggleSort?.(sortKey)}
       className={`px-2.5 py-2.5 font-extrabold text-[11px] uppercase tracking-wider text-slate-600 cursor-pointer select-none hover:bg-slate-100 whitespace-nowrap ${
         align === 'left' ? 'text-left' : 'text-right'
       } ${className}`}
@@ -322,17 +323,7 @@ export default function ProductModule({
   const storeOptions = useMemo(
     () =>
       analytics.allLoadedStores
-        .filter((st) => {
-          if (isFilterActive(leaderFilter)) {
-            // mostrar tiendas de las zonas seleccionadas
-            const isIn =
-              leaderFilter.mode === 'include'
-                ? leaderFilter.items.includes(st.leader)
-                : !leaderFilter.items.includes(st.leader);
-            if (!isIn) return false;
-          }
-          return true;
-        })
+        .filter((st) => matchesMultiFilter(leaderFilter, st.leader))
         .map((st) => ({
           value: st.id,
           label: `${st.id} · ${st.name}`,
@@ -401,34 +392,34 @@ export default function ProductModule({
 
     if (isFilterActive(leaderFilter)) {
       parts.push(
-        `Zona: ${formatMultiFilterSummary(
-          leaderFilter,
-          analytics.availableLeaders,
-          'Todas',
-          'zonas',
-          (v) => getShortLeaderName(v)
-        )}`
+        `Zona: ${formatMultiFilterSummary({
+          filter: leaderFilter,
+          allLabel: 'Todas',
+          pluralNoun: 'zonas',
+          getItemLabel: (v) => getShortLeaderName(v),
+          genderAllWord: 'Todas',
+        })}`
       );
     }
     if (isFilterActive(climateFilter)) {
       parts.push(
-        formatMultiFilterSummary(
-          climateFilter,
-          CLIMATE_CATALOG.map((c) => c.id),
-          'Todos los climas',
-          'climas',
-          (v) => CLIMATE_INFO[v]?.label || v
-        )
+        formatMultiFilterSummary({
+          filter: climateFilter,
+          allLabel: 'Todos los climas',
+          pluralNoun: 'climas',
+          getItemLabel: (v) => CLIMATE_INFO[v]?.label || v,
+          genderAllWord: 'Todos',
+        })
       );
     }
     if (isFilterActive(lineFilter)) {
       parts.push(
-        `Línea: ${formatMultiFilterSummary(
-          lineFilter,
-          analytics.availableLines,
-          'Todas',
-          'líneas'
-        )}`
+        `Línea: ${formatMultiFilterSummary({
+          filter: lineFilter,
+          allLabel: 'Todas',
+          pluralNoun: 'líneas',
+          genderAllWord: 'Todas',
+        })}`
       );
     }
     if (genderFilter !== 'ALL') {
@@ -786,13 +777,13 @@ export default function ProductModule({
                   value={leaderFilter}
                   onChange={setLeaderFilter}
                   options={leaderOptions}
-                  summaryText={formatMultiFilterSummary(
-                    leaderFilter,
-                    analytics.availableLeaders,
-                    'Todas las zonas',
-                    'zonas',
-                    (v) => getShortLeaderName(v)
-                  )}
+                  summaryText={formatMultiFilterSummary({
+                    filter: leaderFilter,
+                    allLabel: 'Todas las zonas',
+                    pluralNoun: 'zonas',
+                    getItemLabel: (v) => getShortLeaderName(v),
+                    genderAllWord: 'Todas',
+                  })}
                   title="Filtrar por Zona / Jefe"
                   searchPlaceholder="Buscar jefe de zona..."
                   allWord="Todas"
@@ -809,13 +800,13 @@ export default function ProductModule({
                   value={storeFilter}
                   onChange={setStoreFilter}
                   options={storeOptions}
-                  summaryText={formatMultiFilterSummary(
-                    storeFilter,
-                    storeOptions.map((o) => o.value),
-                    'Todas las tiendas',
-                    'tiendas',
-                    (id) => config.storeNames?.[id] || id
-                  )}
+                  summaryText={formatMultiFilterSummary({
+                    filter: storeFilter,
+                    allLabel: 'Todas las tiendas',
+                    pluralNoun: 'tiendas',
+                    getItemLabel: (id) => config.storeNames?.[id] || id,
+                    genderAllWord: 'Todas',
+                  })}
                   title="Filtrar por Tienda"
                   searchPlaceholder="Buscar tienda, ciudad o clima..."
                   allWord="Todas"
@@ -832,13 +823,13 @@ export default function ProductModule({
                   value={climateFilter}
                   onChange={setClimateFilter}
                   options={climateOptions}
-                  summaryText={formatMultiFilterSummary(
-                    climateFilter,
-                    CLIMATE_CATALOG.map((c) => c.id),
-                    'Todos los climas',
-                    'climas',
-                    (id) => CLIMATE_INFO[id]?.shortLabel || id
-                  )}
+                  summaryText={formatMultiFilterSummary({
+                    filter: climateFilter,
+                    allLabel: 'Todos los climas',
+                    pluralNoun: 'climas',
+                    getItemLabel: (id) => CLIMATE_INFO[id]?.shortLabel || id,
+                    genderAllWord: 'Todos',
+                  })}
                   title="Filtrar por Clima"
                   searchPlaceholder="Buscar clima..."
                   allWord="Todos"
@@ -855,12 +846,12 @@ export default function ProductModule({
                   value={lineFilter}
                   onChange={setLineFilter}
                   options={lineOptions}
-                  summaryText={formatMultiFilterSummary(
-                    lineFilter,
-                    analytics.availableLines,
-                    'Todas las líneas',
-                    'líneas'
-                  )}
+                  summaryText={formatMultiFilterSummary({
+                    filter: lineFilter,
+                    allLabel: 'Todas las líneas',
+                    pluralNoun: 'líneas',
+                    genderAllWord: 'Todas',
+                  })}
                   title="Filtrar por Línea (Ej. Bermuda, Jean...)"
                   searchPlaceholder="Buscar línea (Bermuda, Camiseta...)"
                   allWord="Todas"
@@ -925,12 +916,12 @@ export default function ProductModule({
                     value={tallaFilter}
                     onChange={setTallaFilter}
                     options={tallaOptions}
-                    summaryText={formatMultiFilterSummary(
-                      tallaFilter,
-                      analytics.availableTallas,
-                      'Todas las tallas',
-                      'tallas'
-                    )}
+                    summaryText={formatMultiFilterSummary({
+                      filter: tallaFilter,
+                      allLabel: 'Todas las tallas',
+                      pluralNoun: 'tallas',
+                      genderAllWord: 'Todas',
+                    })}
                     title="Filtrar por Talla"
                     searchPlaceholder="Buscar talla..."
                     allWord="Todas"
@@ -1390,7 +1381,7 @@ export default function ProductModule({
                 {analytics.byClimate.map((c) => {
                   const isSelected =
                     climateFilter?.mode === 'include' &&
-                    climateFilter.items.length === 1 &&
+                    climateFilter?.items?.length === 1 &&
                     climateFilter.items[0] === c.id;
                   return (
                     <button
@@ -1779,14 +1770,14 @@ export default function ProductModule({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {shortagesSort.sortedItems.length === 0 ? (
+                          {shortagesSort.sortedRows.length === 0 ? (
                             <tr>
                               <td colSpan={9} className="p-6 text-center text-slate-500">
                                 Sin alertas de quiebre en este filtro.
                               </td>
                             </tr>
                           ) : (
-                            shortagesSort.sortedItems.slice(0, 60).map((a) => (
+                            shortagesSort.sortedRows.slice(0, 60).map((a) => (
                               <tr key={a.key} className="hover:bg-slate-50">
                                 <td className="px-2.5 py-2 font-bold text-slate-900">
                                   <div>{a.storeName}</div>
@@ -1862,14 +1853,14 @@ export default function ProductModule({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {overstockSort.sortedItems.length === 0 ? (
+                        {overstockSort.sortedRows.length === 0 ? (
                           <tr>
                             <td colSpan={9} className="p-6 text-center text-slate-500">
                               Sin alertas críticas de sobrestock en este filtro.
                             </td>
                           </tr>
                         ) : (
-                          overstockSort.sortedItems.slice(0, 60).map((ov) => (
+                          overstockSort.sortedRows.slice(0, 60).map((ov) => (
                             <tr key={ov.key} className="hover:bg-slate-50">
                               <td className="px-2.5 py-2 font-bold text-slate-900">
                                 <div>{ov.storeName}</div>
@@ -2068,7 +2059,7 @@ export default function ProductModule({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {linesSort.sortedItems.map((l) => (
+                      {linesSort.sortedRows.map((l) => (
                         <tr key={l.id} className="hover:bg-slate-50">
                           <td className="px-2.5 py-2 font-extrabold text-slate-950">
                             <button
@@ -2199,7 +2190,7 @@ export default function ProductModule({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {storesSort.sortedItems.map((st) => (
+                      {storesSort.sortedRows.map((st) => (
                         <tr key={st.id} className="hover:bg-slate-50">
                           <td className="px-2.5 py-2">
                             <div className="font-extrabold text-slate-950">{st.name}</div>
@@ -2317,7 +2308,7 @@ export default function ProductModule({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {refsSort.sortedItems.slice(0, 100).map((r) => (
+                      {refsSort.sortedRows.slice(0, 100).map((r) => (
                         <tr key={r.id} className="hover:bg-slate-50">
                           <td className="px-2.5 py-2 font-extrabold text-slate-950">
                             {r.descLinea}
