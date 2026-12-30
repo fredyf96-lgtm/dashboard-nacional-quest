@@ -303,7 +303,9 @@ export function parseProductMatrixRows(
     const units = col.units >= 0 ? Math.round(parseNumericCell(row[col.units])) : 0;
     const unitsLY = col.unitsLY >= 0 ? Math.round(parseNumericCell(row[col.unitsLY])) : 0;
     const policyStock =
-      col.policyStock >= 0 ? Math.round(parseNumericCell(row[col.policyStock])) : 0;
+      col.policyStock >= 0
+        ? Number(parseNumericCell(row[col.policyStock]).toFixed(2))
+        : 0;
     const stock = col.stock >= 0 ? Math.round(parseNumericCell(row[col.stock])) : 0;
 
     if (
@@ -610,6 +612,19 @@ function accumulateTupleIntoBucket(bucket, t) {
   }
 }
 
+// Fórmula oficial de Quest (Tableau 244 Cumplimiento por líneas):
+// La Política de Stock equivale a 3,00 meses de venta promedio -> Meses inv = (Stock / Política Stock) * 3.
+export const POLICY_MONTHS_TARGET = 3;
+
+export function computeMonthsOfInventory(stock, policyStock, units = 0) {
+  const s = Math.max(0, Number(stock) || 0);
+  const p = Number(policyStock) || 0;
+  const u = Number(units) || 0;
+  if (p > 0) return (s / p) * POLICY_MONTHS_TARGET;
+  if (u > 0) return s / u;
+  return s > 0 ? 12 : 0;
+}
+
 function finalizeMetricBucket(b, totalScopeSales = 0, totalScopeStock = 0) {
   const compliance = b.ppto > 0 ? (b.sales / b.ppto) * 100 : 0;
   const debt = b.sales - b.ppto;
@@ -639,9 +654,8 @@ function finalizeMetricBucket(b, totalScopeSales = 0, totalScopeStock = 0) {
   const denomST = Math.max(0, b.units) + Math.max(0, b.stock);
   const sellThrough = denomST > 0 && b.units > 0 ? (b.units / denomST) * 100 : 0;
 
-  // Meses de Inventario = Stock Actual / Unidades Vendidas del periodo
-  const monthsInv =
-    b.units > 0 ? Math.max(0, b.stock) / b.units : b.stock > 0 ? 12 : 0;
+  // Meses de Inventario oficial Quest (Política = 3,00 meses)
+  const monthsInv = computeMonthsOfInventory(b.stock, b.policyStock, b.units);
 
   const salesShare = totalScopeSales > 0 ? (b.sales / totalScopeSales) * 100 : 0;
   const stockShare = totalScopeStock > 0 ? (b.stock / totalScopeStock) * 100 : 0;
@@ -895,14 +909,14 @@ export function computeProductAnalytics({
           ? ppto / Number(t[IDX_PPTO_UND])
           : 75000;
 
-      const itemMonthsInv = units > 0 ? Math.max(0, stock) / units : stock > 0 ? 12 : 0;
+      const itemMonthsInv = computeMonthsOfInventory(stock, policyStock, units);
       const itemST =
         units + Math.max(0, stock) > 0 && units > 0
           ? (units / (units + Math.max(0, stock))) * 100
           : 0;
 
       // 1) Necesidad de Reposición / Quiebre (TODAS las tiendas por debajo de su Política de Stock)
-      // Incluye críticos (<50% o stock 0), altos (50-74% o <0.9m en clima clave) y reposición (75-91%)
+      // Política = 3,00 meses: Crítico (<1,50m / <50%), Prioridad Alta (1,50-2,24m / 50-74%), Reposición (2,25-2,75m / 75-91%)
       const rawMissingUnits = Math.round(policyStock - Math.max(0, stock));
       const covPct = policyStock > 0 ? (Math.max(0, stock) / policyStock) * 100 : 100;
       const needsReplenishment =
@@ -918,9 +932,9 @@ export function computeProductAnalytics({
         const climateBoost = rel.isPriority ? 1.65 : rel.isLowAffinity ? 0.55 : 1.0;
         const zeroBoost = stock <= 0 ? 1.35 : covPct < 50 ? 1.2 : 1.0;
         const severity =
-          stock <= 0 || covPct < 50 || (itemMonthsInv < 0.45 && units > 0)
+          stock <= 0 || covPct < 50 || (itemMonthsInv < 1.5 && policyStock > 0)
             ? 'CRITICO'
-            : covPct < 75 || (itemMonthsInv < 0.9 && rel.isPriority)
+            : covPct < 75 || (itemMonthsInv < 2.25 && rel.isPriority)
             ? 'ALTO'
             : 'REPOSICION';
         const complianceItem = ppto > 0 ? (sales / ppto) * 100 : 0;
@@ -1180,12 +1194,12 @@ export function computeProductAnalytics({
         const policyCoveragePct = s.policyStock > 0 ? (s.stock / s.policyStock) * 100 : 0;
         const sellThrough =
           s.units + s.stock > 0 && s.units > 0 ? (s.units / (s.units + s.stock)) * 100 : 0;
-        const monthsInv = s.units > 0 ? s.stock / s.units : s.stock > 0 ? 12 : 0;
+        const monthsInv = computeMonthsOfInventory(s.stock, s.policyStock, s.units);
         const compliance = s.ppto > 0 ? (s.sales / s.ppto) * 100 : 0;
         const severity =
-          s.hasZeroStock || policyCoveragePct < 50 || (monthsInv < 0.45 && s.units > 0)
+          s.hasZeroStock || policyCoveragePct < 50 || (monthsInv < 1.5 && s.policyStock > 0)
             ? 'CRITICO'
-            : policyCoveragePct < 75 || (monthsInv < 0.9 && s.isClimatePriority)
+            : policyCoveragePct < 75 || (monthsInv < 2.25 && s.isClimatePriority)
             ? 'ALTO'
             : 'REPOSICION';
         return {
@@ -1580,12 +1594,18 @@ function buildStoreJustificationText(s) {
 
   if (s.stock <= 0) {
     parts.push('está completamente agotada (stock 0)');
-  } else if (s.monthsInv > 0 && s.monthsInv < 1.0) {
-    parts.push(`le quedan solo ${s.monthsInv.toFixed(1)} meses de inventario`);
-  } else if (s.policyCoveragePct < 75) {
-    parts.push(`opera apenas al ${s.policyCoveragePct.toFixed(0)}% de su política de stock`);
+  } else if (s.monthsInv > 0 && s.monthsInv < 1.5) {
+    parts.push(
+      `tiene apenas ${s.monthsInv.toFixed(2)} meses de inventario frente a la política de 3,00 meses`
+    );
+  } else if (s.monthsInv > 0 && s.monthsInv < 2.75) {
+    parts.push(
+      `tiene ${s.monthsInv.toFixed(2)} meses de inventario (por debajo de la política de 3,00 meses)`
+    );
   } else {
-    parts.push(`está por debajo de su política (${s.policyCoveragePct.toFixed(0)}%) y requiere refuerzo para sostener venta`);
+    parts.push(
+      `está por debajo de su política (${s.policyCoveragePct.toFixed(0)}%) y requiere refuerzo para sostener venta`
+    );
   }
 
   if (s.ppto > 0 && s.compliance < 95) {
@@ -1670,14 +1690,14 @@ export function buildProductAreaEmail({
     }).`
   );
   lines.push(
-    `- Rotación (Sell-Through): ${totals.sellThrough.toFixed(1)}% (${fmtInt(totals.units)} unds vendidas | ${fmtInt(totals.stock)} unds en stock | ${totals.monthsInv.toFixed(1)} meses de inventario).`
+    `- Rotación (Sell-Through): ${totals.sellThrough.toFixed(1)}% (${fmtInt(totals.units)} unds vendidas | ${fmtInt(totals.stock)} unds en stock | ${totals.monthsInv.toFixed(2)} meses de inventario).`
   );
   lines.push(
     `- Cobertura frente a Política de Stock: ${
       totals.policyCoveragePct !== null ? `${totals.policyCoveragePct.toFixed(1)}%` : 'N/A'
-    } (Stock actual ${fmtInt(totals.stock)} vs Política ${fmtInt(totals.policyStock)} unds; brecha de ${
+    } (Stock actual ${fmtInt(totals.stock)} vs Política ${fmtInt(Math.round(totals.policyStock))} unds; brecha de ${
       totals.stockGap >= 0 ? '+' : ''
-    }${fmtInt(totals.stockGap)} unds).`
+    }${fmtInt(Math.round(totals.stockGap))} unds).`
   );
   if (totals.marginPct !== null) {
     lines.push(
@@ -1716,7 +1736,7 @@ export function buildProductAreaEmail({
           `${idx + 1}) ${g.descLinea.toUpperCase()} — ${g.affectedStoresCount} tienda(s) con necesidad (${climateDist})`
         );
         lines.push(
-          `   • Total a reponer: +${fmtInt(g.missingUnits)} unds (Stock ${fmtInt(g.stock)} vs Política ${fmtInt(g.policyStock)} · Cobertura ${g.policyCoveragePct.toFixed(0)}% · Sell-Through ${g.sellThrough.toFixed(0)}% · Venta en riesgo ${fmtMillions(g.salesAtRisk)}).`
+          `   • Total a reponer: +${fmtInt(g.missingUnits)} unds (Stock ${fmtInt(g.stock)} vs Política ${fmtInt(Math.round(g.policyStock))} · Cobertura ${g.policyCoveragePct.toFixed(0)}% · Sell-Through ${g.sellThrough.toFixed(0)}% · Venta en riesgo ${fmtMillions(g.salesAtRisk)}).`
         );
         lines.push(
           `   • Importancia para la venta: ${g.climateReason.charAt(0).toUpperCase() + g.climateReason.slice(1)}.`
@@ -1740,7 +1760,7 @@ export function buildProductAreaEmail({
                 : 'REPOSICIÓN';
             const arg = buildStoreJustificationText(st);
             lines.push(
-              `     ${sIdx + 1}. ${st.storeName} [${st.climateLabel} · ${sevLabel}]: Stock ${fmtInt(st.stock)} vs Política ${fmtInt(st.policyStock)} -> Solicitar +${fmtInt(st.missingUnits)} unds (Cob. ${st.policyCoveragePct.toFixed(0)}% · Vendió ${fmtInt(st.units)} unds · Sell-Through ${st.sellThrough.toFixed(0)}% · ${st.monthsInv.toFixed(1)} meses inv.${st.ppto > 0 ? ` · Cumpl. ${st.compliance.toFixed(0)}%` : ''} · Riesgo ${fmtMillions(st.salesAtRisk)}). Argumento: ${arg}.`
+              `     ${sIdx + 1}. ${st.storeName} [${st.climateLabel} · ${sevLabel}]: Stock ${fmtInt(st.stock)} vs Política ${fmtInt(Math.round(st.policyStock))} -> Solicitar +${fmtInt(st.missingUnits)} unds (Cob. ${st.policyCoveragePct.toFixed(0)}% · Vendió ${fmtInt(st.units)} unds · Sell-Through ${st.sellThrough.toFixed(0)}% · ${st.monthsInv.toFixed(2)} meses inv.${st.ppto > 0 ? ` · Cumpl. ${st.compliance.toFixed(0)}%` : ''} · Riesgo ${fmtMillions(st.salesAtRisk)}). Argumento: ${arg}.`
             );
           });
 
@@ -1764,7 +1784,7 @@ export function buildProductAreaEmail({
               ? 'PRIORIDAD ALTA'
               : 'REPOSICIÓN';
           lines.push(
-            `   ${idx + 1}. ${a.descLinea} (${a.genderLabel}${a.isBasic ? ` · Básico ${a.ref2}` : ''}) [${sevLabel}]: Stock ${fmtInt(a.stock)} vs Política ${fmtInt(a.policyStock)} -> Solicitar +${fmtInt(a.missingUnits)} unds (Cob. ${a.policyCoveragePct.toFixed(0)}% · Sell-Through ${a.sellThrough.toFixed(0)}% · ${a.monthsInv.toFixed(1)} meses inv. · Riesgo ${fmtMillions(a.salesAtRisk)}).`
+            `   ${idx + 1}. ${a.descLinea} (${a.genderLabel}${a.isBasic ? ` · Básico ${a.ref2}` : ''}) [${sevLabel}]: Stock ${fmtInt(a.stock)} vs Política ${fmtInt(Math.round(a.policyStock))} -> Solicitar +${fmtInt(a.missingUnits)} unds (Cob. ${a.policyCoveragePct.toFixed(0)}% · Sell-Through ${a.sellThrough.toFixed(0)}% · ${a.monthsInv.toFixed(2)} meses inv. · Riesgo ${fmtMillions(a.salesAtRisk)}).`
           );
         });
       }
@@ -1786,7 +1806,7 @@ export function buildProductAreaEmail({
       );
       transferSuggestions.slice(0, 10).forEach((tr, idx) => {
         lines.push(
-          `   ${idx + 1}) ${tr.descLinea}${tr.isBasic ? ` (Ref ${tr.ref2})` : ''} (${tr.genderLabel}): Mover ${fmtInt(tr.unitsToMove)} unds desde ${tr.fromStoreName} [${tr.fromClimateShort}, stock ${fmtInt(tr.fromStock)}/${fmtInt(tr.fromPolicy)}] hacia ${tr.toStoreName} [${tr.toClimateShort}, stock ${fmtInt(tr.toStock)}/${fmtInt(tr.toPolicy)}] — ${tr.reason}.`
+          `   ${idx + 1}) ${tr.descLinea}${tr.isBasic ? ` (Ref ${tr.ref2})` : ''} (${tr.genderLabel}): Mover ${fmtInt(tr.unitsToMove)} unds desde ${tr.fromStoreName} [${tr.fromClimateShort}, stock ${fmtInt(tr.fromStock)}/${fmtInt(Math.round(tr.fromPolicy))}] hacia ${tr.toStoreName} [${tr.toClimateShort}, stock ${fmtInt(tr.toStock)}/${fmtInt(Math.round(tr.toPolicy))}] — ${tr.reason}.`
         );
       });
     }
@@ -1795,7 +1815,7 @@ export function buildProductAreaEmail({
       lines.push('   Focos de sobrestock / baja rotación a revisar (evacuación o redistribución):');
       overstockAlerts.slice(0, 8).forEach((ov) => {
         lines.push(
-          `   • ${ov.descLinea} en ${ov.storeName} (${ov.climateShort}): Stock ${fmtInt(ov.stock)} vs Política ${fmtInt(ov.policyStock)} (+${fmtInt(ov.excessUnits)} unds excedentes · ${ov.monthsInv.toFixed(1)} meses inv. · ST ${ov.sellThrough.toFixed(0)}%). ${ov.climateReason}.`
+          `   • ${ov.descLinea} en ${ov.storeName} (${ov.climateShort}): Stock ${fmtInt(ov.stock)} vs Política ${fmtInt(Math.round(ov.policyStock))} (+${fmtInt(ov.excessUnits)} unds excedentes · ${ov.monthsInv.toFixed(2)} meses inv. · ST ${ov.sellThrough.toFixed(0)}%). ${ov.climateReason}.`
         );
       });
     } else if (transferSuggestions.length === 0) {
@@ -1849,7 +1869,7 @@ export function buildProductAreaEmail({
     `*📦 GESTIÓN DE PRODUCTO · ${scopeTitle.toUpperCase()}*`,
     periodLabel ? `📅 Periodo: ${periodLabel}` : '',
     `💰 Venta: *${fmtMillions(totals.sales)}* (${totals.compliance.toFixed(1)}% ppto) | 🔄 Sell-Through: *${totals.sellThrough.toFixed(1)}%*`,
-    `📊 Stock: *${fmtInt(totals.stock)}* vs Política *${fmtInt(totals.policyStock)}* (${totals.policyCoveragePct !== null ? totals.policyCoveragePct.toFixed(0) + '%' : 'N/A'})`,
+    `📊 Stock: *${fmtInt(totals.stock)}* vs Política *${fmtInt(Math.round(totals.policyStock))}* (${totals.policyCoveragePct !== null ? totals.policyCoveragePct.toFixed(0) + '%' : 'N/A'})`,
     '',
   ].filter(Boolean);
 
@@ -1862,7 +1882,7 @@ export function buildProductAreaEmail({
       );
       g.stores.forEach((st, i) => {
         waLines.push(
-          `${i + 1}. *${st.storeName}* (${st.climateShort}): *+${fmtInt(st.missingUnits)} unds* (Stock ${fmtInt(st.stock)}/${fmtInt(st.policyStock)} · ST ${st.sellThrough.toFixed(0)}% · ${st.monthsInv.toFixed(1)}m)`
+          `${i + 1}. *${st.storeName}* (${st.climateShort}): *+${fmtInt(st.missingUnits)} unds* (Stock ${fmtInt(st.stock)}/${fmtInt(Math.round(st.policyStock))} · ST ${st.sellThrough.toFixed(0)}% · ${st.monthsInv.toFixed(2)}m)`
         );
       });
     } else {

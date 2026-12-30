@@ -231,6 +231,10 @@ describe('Analítica 360°, traslados y correos predeterminados al Área de Prod
     expect(mail.body).toContain('FQ089 - El Espinal - Tolima');
     expect(mail.body).toContain('FQ055 - Tame - Arauca');
     expect(mail.body).toContain('6 de 6');
+
+    // Fórmula oficial de Tableau (Política = 3,00 meses): Melgar Stock 100 / Pol 144 * 3 = 2.08 meses
+    const melgarStore = a.shortageSummaryByLine[0].stores.find((s) => s.storeId === 'FQ95');
+    expect(melgarStore.monthsInv).toBeCloseTo((100 / 144) * 3, 2);
   });
 
   it('empaqueta y reconstruye bloques JSON para Firestore sin arreglos anidados', () => {

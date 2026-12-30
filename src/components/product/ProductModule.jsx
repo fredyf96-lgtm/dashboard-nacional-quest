@@ -501,7 +501,7 @@ export default function ProductModule({
               : 0,
           coberturaReal:
             l.policyCoveragePct !== null ? Number(l.policyCoveragePct.toFixed(1)) : null,
-          monthsInv: Number(l.monthsInv.toFixed(1)),
+          monthsInv: Number(l.monthsInv.toFixed(2)),
         })),
     [analytics.byLine]
   );
@@ -1048,7 +1048,7 @@ export default function ProductModule({
                   {fmtInt(analytics.totals.units)} unds vendidas
                 </div>
                 <div className="text-[11px] text-teal-800 font-bold mt-0.5">
-                  {analytics.totals.monthsInv.toFixed(1)} meses de inventario
+                  {analytics.totals.monthsInv.toFixed(2)} meses de inventario
                 </div>
               </div>
 
@@ -1880,7 +1880,7 @@ export default function ProductModule({
                                   {a.policyCoveragePct.toFixed(0)}%
                                 </td>
                                 <td className="px-2.5 py-2 text-right font-semibold text-slate-700">
-                                  {(a.monthsInv ?? 0).toFixed(1)}
+                                  {(a.monthsInv ?? 0).toFixed(2)}
                                 </td>
                                 <td className="px-2.5 py-2 text-right font-extrabold text-[#0D9488]">
                                   {a.sellThrough.toFixed(0)}%
@@ -1954,7 +1954,7 @@ export default function ProductModule({
                                 +{fmtInt(ov.excessUnits)}
                               </td>
                               <td className="px-2.5 py-2 text-right font-extrabold text-slate-900">
-                                {ov.monthsInv.toFixed(1)} m
+                                {ov.monthsInv.toFixed(2)} m
                               </td>
                               <td className="px-2.5 py-2 text-right font-bold text-[#E11D48]">
                                 {ov.sellThrough.toFixed(0)}%
@@ -2197,7 +2197,7 @@ export default function ProductModule({
                             {l.sellThrough.toFixed(1)}%
                           </td>
                           <td className="px-2.5 py-2 text-right text-slate-700">
-                            {l.monthsInv.toFixed(1)}
+                            {l.monthsInv.toFixed(2)}
                           </td>
                           <td className="px-2.5 py-2 text-right font-bold">
                             {l.marginPct !== null ? `${l.marginPct.toFixed(1)}%` : '—'}
