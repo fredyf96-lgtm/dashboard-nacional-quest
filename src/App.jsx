@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   LayoutDashboard,
   FileSpreadsheet,
@@ -23,6 +23,9 @@ import {
   Unlock,
   MapPin,
   LogOut,
+  Package,
+  BarChart3,
+  Loader2,
 } from 'lucide-react';
 import {
   STORAGE_KEY_PREFIX,
@@ -107,6 +110,8 @@ import {
   pruneMultiFilter,
   formatMultiFilterSummary,
 } from './utils/multiFilter';
+
+const ProductModule = lazy(() => import('./components/product/ProductModule'));
 
 export default function App() {
   const [viewerEmail, setViewerEmail] = useState(() => getStoredViewerEmail());
@@ -284,11 +289,13 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     });
   }, [activeCatalogStores]);
 
+  // Dos módulos principales independientes: KPIs Comerciales vs Análisis de Producto
+  const [activeModule, setActiveModule] = useState('comercial'); // 'comercial' | 'producto'
   // Navegación y filtros en cascada (Líder -> Canal/Cia -> Tienda -> Activaciones -> Fechas)
   const [activeTab, setActiveTab] = useState('dashboard');
   const livePresence = useLivePresence({
     viewerEmail,
-    activeTab,
+    activeTab: activeModule === 'producto' ? 'producto' : activeTab,
     enabled: Boolean(viewerEmail),
   });
   const [startDay, setStartDay] = useState(1);
@@ -2558,42 +2565,46 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setFilesMenuOpen(false);
-                  requireAdmin(() => setBulkModalOpen(true));
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
-                title="Cargue Masivo: Ventas Diario, Tráfico Masivo, Ppto Tabla Dinámica o Matriz"
-              >
-                <FileUp className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Cargue Masivo (Excel)</span>
-                <span className="sm:hidden">Excel</span>
-              </button>
+              {activeModule === 'comercial' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilesMenuOpen(false);
+                      requireAdmin(() => setBulkModalOpen(true));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#4F46E5] hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
+                    title="Cargue Masivo: Ventas Diario, Tráfico Masivo, Ppto Tabla Dinámica o Matriz"
+                  >
+                    <FileUp className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Cargue Masivo (Excel)</span>
+                    <span className="sm:hidden">Excel</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={handleOpenClearModal}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-rose-50 text-slate-900 hover:text-[#E11D48] border border-slate-300 transition-colors cursor-pointer"
-                title="Limpiar ventas seleccionando tienda y fechas (requiere 3 confirmaciones)"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Limpiar</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenClearModal}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-rose-50 text-slate-900 hover:text-[#E11D48] border border-slate-300 transition-colors cursor-pointer"
+                    title="Limpiar ventas seleccionando tienda y fechas (requiere 3 confirmaciones)"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Limpiar</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setFilesMenuOpen((v) => !v)}
-                className={`inline-flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                  filesMenuOpen
-                    ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                    : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
-                }`}
-                title="Carpeta de exportaciones y respaldos (CSV / JSON)"
-              >
-                <Folder className="w-4 h-4" />
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilesMenuOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                      filesMenuOpen
+                        ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                        : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
+                    }`}
+                    title="Carpeta de exportaciones y respaldos (CSV / JSON)"
+                  >
+                    <Folder className="w-4 h-4" />
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -2606,7 +2617,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
                 <span className="hidden md:inline">Salir</span>
               </button>
 
-              {filesMenuOpen && (
+              {filesMenuOpen && activeModule === 'comercial' && (
                 <div className="absolute right-0 top-10 w-56 bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 z-50 text-xs font-bold text-slate-900">
                   <div className="px-3.5 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100">
                     Archivos y Respaldos
@@ -2651,44 +2662,90 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
             />
           </div>
 
-          <nav className="flex items-center gap-1 overflow-x-auto pt-1.5 no-scrollbar">
-            {[
-              { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-              { id: 'regiones', label: 'Regiones · Mapa', icon: MapPin },
-              { id: 'resumen', label: 'Resumen Zona', icon: FileSpreadsheet },
-              ...(isAdminUnlocked
-                ? [{ id: 'captura', label: 'Captura', icon: Table2 }]
-                : []),
-              { id: 'tiendas', label: 'Tiendas', icon: Store },
-              { id: 'perdida', label: 'Venta Perdida', icon: Target },
-              { id: 'parametros', label: 'Parámetros', icon: Settings },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    setFilesMenuOpen(false);
-                  }}
-                  className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-bold rounded-t-lg border-t border-x transition-all whitespace-nowrap cursor-pointer ${
-                    isActive
-                      ? 'bg-[#0F172A] text-white border-[#0F172A] shadow-xs'
-                      : 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200/70 hover:text-slate-950'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          {/* SELECTOR PRINCIPAL DE DOS MÓDULOS: KPIS COMERCIALES vs ANÁLISIS DE PRODUCTO */}
+          <div className="py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveModule('comercial');
+                  setFilesMenuOpen(false);
+                }}
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+                  activeModule === 'comercial'
+                    ? 'bg-[#0F172A] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-white hover:text-slate-950'
+                }`}
+              >
+                <BarChart3 className="w-4 h-4" />
+                <span>KPIs Comerciales</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveModule('producto');
+                  setFilesMenuOpen(false);
+                }}
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+                  activeModule === 'producto'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-white hover:text-slate-950'
+                }`}
+              >
+                <Package className="w-4 h-4" />
+                <span>Análisis de Producto</span>
+              </button>
+            </div>
+
+            <div className="hidden md:flex items-center gap-2 text-[11px] font-bold text-slate-500">
+              {activeModule === 'comercial' ? (
+                <span>Seguimiento diario de ventas, tráfico, conversión y metas</span>
+              ) : (
+                <span>Rotación (Sell-Through), clima por tienda, alertas, traslados y correos</span>
+              )}
+            </div>
+          </div>
+
+          {activeModule === 'comercial' && (
+            <nav className="flex items-center gap-1 overflow-x-auto pt-1.5 no-scrollbar">
+              {[
+                { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+                { id: 'regiones', label: 'Regiones · Mapa', icon: MapPin },
+                { id: 'resumen', label: 'Resumen Zona', icon: FileSpreadsheet },
+                ...(isAdminUnlocked
+                  ? [{ id: 'captura', label: 'Captura', icon: Table2 }]
+                  : []),
+                { id: 'tiendas', label: 'Tiendas', icon: Store },
+                { id: 'perdida', label: 'Venta Perdida', icon: Target },
+                { id: 'parametros', label: 'Parámetros', icon: Settings },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      setFilesMenuOpen(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-bold rounded-t-lg border-t border-x transition-all whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'bg-[#0F172A] text-white border-[#0F172A] shadow-xs'
+                        : 'bg-slate-100 text-slate-800 border-slate-200 hover:bg-slate-200/70 hover:text-slate-950'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
         </div>
       </div>
 
       {/* BANNER DE DIAGNÓSTICO FIREBASE */}
-      {syncStatus === 'error' && syncError && (
+      {activeModule === 'comercial' && syncStatus === 'error' && syncError && (
         <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 mt-3">
           <div className="bg-rose-50 border border-rose-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
             <div className="flex items-start gap-2">
@@ -2736,21 +2793,45 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       {/* CONTENEDOR CENTRAL (ANCHO COMPLETO PARA EL MAPA DE REGIONES) */}
       <div
         className={
-          activeTab === 'regiones'
+          activeModule === 'comercial' && activeTab === 'regiones'
             ? 'max-w-[1840px] mx-auto px-2 sm:px-4 mt-3 sm:mt-4'
             : 'max-w-[1440px] mx-auto px-2.5 sm:px-6 mt-3 sm:mt-4'
         }
       >
-        {/* ====================================================================
-            PESTAÑA 1: DASHBOARD EJECUTIVO NACIONAL / LÍDER / TIENDA
-           ==================================================================== */}
-        {activeTab === 'dashboard' && <DashboardTab />}
-        {activeTab === 'regiones' && <RegionesTab />}
-        {activeTab === 'resumen' && <ResumenTab />}
-        {activeTab === 'captura' && isAdminUnlocked && <CapturaTab />}
-        {activeTab === 'tiendas' && <TiendasTab />}
-        {activeTab === 'perdida' && <PerdidaTab />}
-        {activeTab === 'parametros' && <ParametrosTab />}
+        {activeModule === 'producto' ? (
+          <Suspense
+            fallback={
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center flex flex-col items-center justify-center gap-2 text-slate-600">
+                <Loader2 className="w-7 h-7 text-[#0D9488] animate-spin" />
+                <span className="text-xs font-extrabold">
+                  Cargando módulo Análisis de Producto 360°...
+                </span>
+              </div>
+            }
+          >
+            <ProductModule
+              config={config}
+              activeCatalogStores={activeCatalogStores}
+              isAdminUnlocked={isAdminUnlocked}
+              requireAdmin={requireAdmin}
+              showToast={showToast}
+              viewerEmail={viewerEmail}
+            />
+          </Suspense>
+        ) : (
+          <>
+            {/* ====================================================================
+                PESTAÑA 1: DASHBOARD EJECUTIVO NACIONAL / LÍDER / TIENDA
+               ==================================================================== */}
+            {activeTab === 'dashboard' && <DashboardTab />}
+            {activeTab === 'regiones' && <RegionesTab />}
+            {activeTab === 'resumen' && <ResumenTab />}
+            {activeTab === 'captura' && isAdminUnlocked && <CapturaTab />}
+            {activeTab === 'tiendas' && <TiendasTab />}
+            {activeTab === 'perdida' && <PerdidaTab />}
+            {activeTab === 'parametros' && <ParametrosTab />}
+          </>
+        )}
       </div>
 
       {/* MARCA DE AGUA DISCRETA Y ESTÉTICA */}
@@ -2762,7 +2843,8 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
       </footer>
 
       {/* BOTONES FLOTANTES: COACH IA (ARRIBA) + SOLO LOGO WHATSAPP (ABAJO) */}
-      {!aiModalOpen &&
+      {activeModule === 'comercial' &&
+        !aiModalOpen &&
         !whatsappModalOpen &&
         !bulkModalOpen &&
         !clearModalOpen &&
