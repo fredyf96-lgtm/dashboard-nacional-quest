@@ -1594,14 +1594,10 @@ function buildStoreJustificationText(s) {
 
   if (s.stock <= 0) {
     parts.push('está completamente agotada (stock 0)');
-  } else if (s.monthsInv > 0 && s.monthsInv < 1.5) {
-    parts.push(
-      `tiene apenas ${s.monthsInv.toFixed(2)} meses de inventario frente a la política de 3,00 meses`
-    );
-  } else if (s.monthsInv > 0 && s.monthsInv < 2.75) {
-    parts.push(
-      `tiene ${s.monthsInv.toFixed(2)} meses de inventario (por debajo de la política de 3,00 meses)`
-    );
+  } else if (s.monthsInv > 0 && s.monthsInv < 2.25) {
+    parts.push(`tiene solo ${s.monthsInv.toFixed(2)} meses de inventario`);
+  } else if (s.policyCoveragePct < 75) {
+    parts.push(`opera apenas al ${s.policyCoveragePct.toFixed(0)}% de su política de stock`);
   } else {
     parts.push(
       `está por debajo de su política (${s.policyCoveragePct.toFixed(0)}%) y requiere refuerzo para sostener venta`
