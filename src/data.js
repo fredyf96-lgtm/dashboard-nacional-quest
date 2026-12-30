@@ -990,7 +990,7 @@ export function parseExcelNumber(rawVal) {
   return isNeg ? -n : n;
 }
 
-function buildStoreMatcher(catalogStores, storeNames = {}) {
+export function buildStoreMatcher(catalogStores, storeNames = {}) {
   const byId = new Map();
   const byNormName = new Map();
 
@@ -1022,6 +1022,8 @@ function buildStoreMatcher(catalogStores, storeNames = {}) {
     if (normLabel && byNormName.has(normLabel)) {
       return byNormName.get(normLabel);
     }
+    const specialMatch = matchSucursalPrincipalRow(rawLabel, catalogStores);
+    if (specialMatch) return specialMatch;
     return null;
   };
 }
