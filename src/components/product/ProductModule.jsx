@@ -382,11 +382,36 @@ export default function ProductModule({
     }
 
     if (emailModalState.overrideLine || emailModalState.overrideClimate) {
-      const ln = emailModalState.overrideLine;
-      const cl = emailModalState.overrideClimate
-        ? CLIMATE_INFO[emailModalState.overrideClimate]?.label
-        : null;
-      const title = [ln, cl].filter(Boolean).join(' · ');
+      const focusParts = [];
+      if (emailModalState.overrideLine) focusParts.push(emailModalState.overrideLine);
+      if (isFilterActive(leaderFilter)) {
+        focusParts.push(
+          `Zona: ${formatMultiFilterSummary({
+            filter: leaderFilter,
+            allLabel: 'Todas',
+            pluralNoun: 'zonas',
+            getItemLabel: (v) => getShortLeaderName(v),
+            genderAllWord: 'Todas',
+          })}`
+        );
+      }
+      if (emailModalState.overrideClimate) {
+        focusParts.push(
+          CLIMATE_INFO[emailModalState.overrideClimate]?.label ||
+            emailModalState.overrideClimate
+        );
+      } else if (isFilterActive(climateFilter)) {
+        focusParts.push(
+          formatMultiFilterSummary({
+            filter: climateFilter,
+            allLabel: 'Todos los climas',
+            pluralNoun: 'climas',
+            getItemLabel: (v) => CLIMATE_INFO[v]?.label || v,
+            genderAllWord: 'Todos',
+          })
+        );
+      }
+      const title = focusParts.filter(Boolean).join(' · ');
       return { title: title || 'Foco de Reposición', summary: title || 'Foco de Reposición' };
     }
 
@@ -445,8 +470,6 @@ export default function ProductModule({
     genderFilter,
     canalFilter,
     analytics.allLoadedStores,
-    analytics.availableLeaders,
-    analytics.availableLines,
     analytics.byStore,
   ]);
 
@@ -1667,14 +1690,15 @@ export default function ProductModule({
 
                 {alertSubTab === 'quiebres' ? (
                   <>
-                    {/* Tarjetas resumen por Línea + Clima (ej. Bermuda en Clima Cálido) */}
-                    {analytics.shortageSummaryByLineClimate.length > 0 && (
+                    {/* Tarjetas resumen por Línea (TODAS las tiendas con necesidad en tu alcance) */}
+                    {(analytics.shortageSummaryByLine || []).length > 0 && (
                       <div className="space-y-2">
                         <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                          Prioridad de Reposición por Línea y Clima (ordenadas por impacto en venta)
+                          Necesidades de Reposición por Línea (incluye TODAS las tiendas bajo
+                          política de stock)
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                          {analytics.shortageSummaryByLineClimate.slice(0, 6).map((g) => (
+                          {(analytics.shortageSummaryByLine || []).slice(0, 6).map((g) => (
                             <div
                               key={g.key}
                               className={`rounded-xl border p-3 flex flex-col justify-between gap-2 ${
@@ -1688,7 +1712,20 @@ export default function ProductModule({
                                   <span className="font-black text-sm text-slate-950">
                                     {g.descLinea}
                                   </span>
-                                  <ClimateBadge climate={g.climate} compact />
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {Object.entries(g.climateCounts || {})
+                                      .sort((a, b) => b[1] - a[1])
+                                      .map(([cid, cnt]) => (
+                                        <span
+                                          key={cid}
+                                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border text-[10px] font-extrabold ${
+                                            (CLIMATE_INFO[cid] || CLIMATE_INFO.TEMPLADO).badgeClass
+                                          }`}
+                                        >
+                                          {cnt} {(CLIMATE_INFO[cid] || CLIMATE_INFO.TEMPLADO).shortLabel}
+                                        </span>
+                                      ))}
+                                  </div>
                                 </div>
                                 {g.isClimatePriority && (
                                   <div className="text-[10px] font-extrabold text-[#E11D48] mt-1">
@@ -1701,7 +1738,7 @@ export default function ProductModule({
                                       Faltan
                                     </span>
                                     <span className="font-black text-[#E11D48]">
-                                      {fmtInt(g.missingUnits)} und
+                                      +{fmtInt(g.missingUnits)} und
                                     </span>
                                   </div>
                                   <div>
@@ -1721,10 +1758,10 @@ export default function ProductModule({
                                     </span>
                                   </div>
                                 </div>
-                                <div className="text-[10px] text-slate-600 mt-1.5">
-                                  {fmtInt(g.affectedStoresCount)} tienda(s) afectadas
-                                  {g.zeroStockStoresCount > 0
-                                    ? ` · ${g.zeroStockStoresCount} en stock 0`
+                                <div className="text-[10px] text-slate-700 font-semibold mt-1.5">
+                                  {fmtInt(g.affectedStoresCount)} tienda(s) necesitan reposición
+                                  {g.criticalStoresCount > 0
+                                    ? ` (${g.criticalStoresCount} críticas)`
                                     : ''}{' '}
                                   · ST {g.sellThrough.toFixed(0)}%
                                 </div>
@@ -1737,13 +1774,15 @@ export default function ProductModule({
                                     focusMode: 'quiebres',
                                     overrideStoreId: null,
                                     overrideLine: g.descLinea,
-                                    overrideClimate: g.climate,
+                                    overrideClimate: null,
                                   })
                                 }
                                 className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white hover:bg-sky-50 text-[#0284C7] border border-sky-200 text-[11px] font-extrabold cursor-pointer"
                               >
                                 <Mail className="w-3.5 h-3.5" />
-                                <span>Crear correo para {g.descLinea} ({g.climateShort})</span>
+                                <span>
+                                  Crear correo para {g.descLinea} ({g.affectedStoresCount} tdas)
+                                </span>
                               </button>
                             </div>
                           ))}
@@ -1751,7 +1790,7 @@ export default function ProductModule({
                       </div>
                     )}
 
-                    {/* Tabla detallada de quiebres */}
+                    {/* Tabla detallada de TODAS las tiendas que necesitan reposición */}
                     <div className="overflow-x-auto border border-slate-200 rounded-xl">
                       <table className="w-full text-xs">
                         <thead className="bg-slate-50 border-b border-slate-200">
@@ -1761,10 +1800,14 @@ export default function ProductModule({
                               Clima
                             </th>
                             <SortTh label="Línea / Ref" sortKey="descLinea" sortHook={shortagesSort} align="left" />
+                            <th className="px-2.5 py-2.5 text-center text-[11px] font-extrabold uppercase text-slate-600">
+                              Urgencia
+                            </th>
                             <SortTh label="Stock" sortKey="stock" sortHook={shortagesSort} />
                             <SortTh label="Política" sortKey="policyStock" sortHook={shortagesSort} />
                             <SortTh label="Faltan" sortKey="missingUnits" sortHook={shortagesSort} />
                             <SortTh label="% Cob." sortKey="policyCoveragePct" sortHook={shortagesSort} />
+                            <SortTh label="Meses" sortKey="monthsInv" sortHook={shortagesSort} />
                             <SortTh label="Sell-Through" sortKey="sellThrough" sortHook={shortagesSort} />
                             <SortTh label="Venta Riesgo" sortKey="salesAtRisk" sortHook={shortagesSort} />
                           </tr>
@@ -1772,12 +1815,13 @@ export default function ProductModule({
                         <tbody className="divide-y divide-slate-100">
                           {shortagesSort.sortedRows.length === 0 ? (
                             <tr>
-                              <td colSpan={9} className="p-6 text-center text-slate-500">
-                                Sin alertas de quiebre en este filtro.
+                              <td colSpan={11} className="p-6 text-center text-slate-500">
+                                Todas las tiendas del filtro están cubiertas frente a su política
+                                de stock.
                               </td>
                             </tr>
                           ) : (
-                            shortagesSort.sortedRows.slice(0, 60).map((a) => (
+                            shortagesSort.sortedRows.slice(0, 150).map((a) => (
                               <tr key={a.key} className="hover:bg-slate-50">
                                 <td className="px-2.5 py-2 font-bold text-slate-900">
                                   <div>{a.storeName}</div>
@@ -1806,6 +1850,23 @@ export default function ProductModule({
                                     {a.talla ? ` · Talla ${a.talla}` : ''}
                                   </div>
                                 </td>
+                                <td className="px-2.5 py-2 text-center">
+                                  <span
+                                    className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                      a.severity === 'CRITICO'
+                                        ? 'bg-rose-100 text-[#E11D48] border-rose-200'
+                                        : a.severity === 'ALTO'
+                                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                        : 'bg-sky-50 text-sky-800 border-sky-200'
+                                    }`}
+                                  >
+                                    {a.severity === 'CRITICO'
+                                      ? 'Crítico'
+                                      : a.severity === 'ALTO'
+                                      ? 'Alta'
+                                      : 'Reposición'}
+                                  </span>
+                                </td>
                                 <td className="px-2.5 py-2 text-right font-extrabold text-[#E11D48]">
                                   {fmtInt(a.stock)}
                                 </td>
@@ -1817,6 +1878,9 @@ export default function ProductModule({
                                 </td>
                                 <td className="px-2.5 py-2 text-right font-bold">
                                   {a.policyCoveragePct.toFixed(0)}%
+                                </td>
+                                <td className="px-2.5 py-2 text-right font-semibold text-slate-700">
+                                  {(a.monthsInv ?? 0).toFixed(1)}
                                 </td>
                                 <td className="px-2.5 py-2 text-right font-extrabold text-[#0D9488]">
                                   {a.sellThrough.toFixed(0)}%

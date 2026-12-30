@@ -187,6 +187,52 @@ describe('Analítica 360°, traslados y correos predeterminados al Área de Prod
     expect(calidoOnly.byStore[0].climate).toBe('CALIDO');
   });
 
+  it('incluye TODAS las tiendas bajo política (incluyendo 65%-85% como Melgar/Espinal/Tame) sin recortar el correo a top 3', () => {
+    const multiStores = [
+      { id: 'FQ046', name: 'FQ046 - San Jose del Guaviare', leader: 'ZONA FREDY', canal: 'FQ', cia: 2 },
+      { id: 'FQ067', name: 'FQ067 - Leticia - Amazonas', leader: 'ZONA FREDY', canal: 'FQ', cia: 2 },
+      { id: 'FQ95', name: 'FQ95 - Melgar - Tolima', leader: 'ZONA FREDY', canal: 'FQ', cia: 2 },
+      { id: 'FQ069', name: 'FQ069 - Saravena - Arauca', leader: 'ZONA FREDY', canal: 'FQ', cia: 2 },
+      { id: 'FQ089', name: 'FQ089 - El Espinal - Tolima', leader: 'ZONA FREDY', canal: 'FQ', cia: 2 },
+      { id: 'FQ055', name: 'FQ055 - Tame - Arauca', leader: 'ZONA FREDY', canal: 'FQ', cia: 2 },
+    ];
+    const tsvAll = [
+      'C.O.\tGenero.\tLINEA QST\tReferencia 2\tDesc. Linea\tPpto\tVenta año actual\tPolitica Stock\tStock\tUnd año actual',
+      'FQ046 - San Jose del Guaviare\tHombre\t105\t105\tBermuda\t9600000\t6600000\t86\t27\t61',
+      'FQ067 - Leticia - Amazonas\tHombre\t105\t105\tBermuda\t11100000\t9500000\t66\t22\t84',
+      'FQ95 - Melgar - Tolima\tHombre\t105\t105\tBermuda\t13900000\t14000000\t144\t100\t127',
+      'FQ069 - Saravena - Arauca\tHombre\t105\t105\tBermuda\t7900000\t7800000\t100\t65\t75',
+      'FQ089 - El Espinal - Tolima\tHombre\t105\t105\tBermuda\t9100000\t7100000\t70\t45\t65',
+      'FQ055 - Tame - Arauca\tHombre\t105\t105\tBermuda\t4900000\t5400000\t52\t43\t48',
+    ].join('\n');
+
+    const p = parseProductReportFromText(tsvAll, multiStores);
+    expect(p.ok).toBe(true);
+
+    const a = computeProductAnalytics({
+      productStoresData: p.storesData,
+      catalogStores: multiStores,
+    });
+    expect(a.shortageSummaryByLine).toHaveLength(1);
+    expect(a.shortageSummaryByLine[0].affectedStoresCount).toBe(6);
+
+    const mail = buildProductAreaEmail({
+      analytics: a,
+      scopeTitle: 'Bermuda · Zona Fredy',
+      periodLabel: 'Diciembre 2026',
+      focusMode: 'quiebres',
+    });
+
+    // TODAS las 6 tiendas deben aparecer explícitamente con sus argumentos
+    expect(mail.body).toContain('FQ046 - San Jose del Guaviare');
+    expect(mail.body).toContain('FQ067 - Leticia - Amazonas');
+    expect(mail.body).toContain('FQ95 - Melgar - Tolima');
+    expect(mail.body).toContain('FQ069 - Saravena - Arauca');
+    expect(mail.body).toContain('FQ089 - El Espinal - Tolima');
+    expect(mail.body).toContain('FQ055 - Tame - Arauca');
+    expect(mail.body).toContain('6 de 6');
+  });
+
   it('empaqueta y reconstruye bloques JSON para Firestore sin arreglos anidados', () => {
     const chunks = buildProductFirestoreChunks(parsed.storesData, STORES_CATALOG);
     expect(chunks.length).toBeGreaterThanOrEqual(1);
