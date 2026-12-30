@@ -488,6 +488,12 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     }
   }, [quickStore, quickDay, records]);
 
+  useEffect(() => {
+    if (!isAdminUnlocked && activeTab === 'captura') {
+      setActiveTab('dashboard');
+    }
+  }, [isAdminUnlocked, activeTab]);
+
   const handleCopyFirestoreRules = async () => {
     try {
       await navigator.clipboard.writeText(FIRESTORE_RULES_SNIPPET);
@@ -2650,7 +2656,9 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
               { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
               { id: 'regiones', label: 'Regiones · Mapa', icon: MapPin },
               { id: 'resumen', label: 'Resumen Zona', icon: FileSpreadsheet },
-              { id: 'captura', label: 'Captura', icon: Table2 },
+              ...(isAdminUnlocked
+                ? [{ id: 'captura', label: 'Captura', icon: Table2 }]
+                : []),
               { id: 'tiendas', label: 'Tiendas', icon: Store },
               { id: 'perdida', label: 'Venta Perdida', icon: Target },
               { id: 'parametros', label: 'Parámetros', icon: Settings },
@@ -2739,7 +2747,7 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
         {activeTab === 'dashboard' && <DashboardTab />}
         {activeTab === 'regiones' && <RegionesTab />}
         {activeTab === 'resumen' && <ResumenTab />}
-        {activeTab === 'captura' && <CapturaTab />}
+        {activeTab === 'captura' && isAdminUnlocked && <CapturaTab />}
         {activeTab === 'tiendas' && <TiendasTab />}
         {activeTab === 'perdida' && <PerdidaTab />}
         {activeTab === 'parametros' && <ParametrosTab />}
