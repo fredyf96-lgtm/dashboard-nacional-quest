@@ -1803,6 +1803,8 @@ export default function ProductModule({
                             <th className="px-2.5 py-2.5 text-center text-[11px] font-extrabold uppercase text-slate-600">
                               Urgencia
                             </th>
+                            <SortTh label="Venta" sortKey="sales" sortHook={shortagesSort} />
+                            <SortTh label="Unds Vend." sortKey="units" sortHook={shortagesSort} />
                             <SortTh label="Stock" sortKey="stock" sortHook={shortagesSort} />
                             <SortTh label="Política" sortKey="policyStock" sortHook={shortagesSort} />
                             <SortTh label="Faltan" sortKey="missingUnits" sortHook={shortagesSort} />
@@ -1815,7 +1817,7 @@ export default function ProductModule({
                         <tbody className="divide-y divide-slate-100">
                           {shortagesSort.sortedRows.length === 0 ? (
                             <tr>
-                              <td colSpan={11} className="p-6 text-center text-slate-500">
+                              <td colSpan={13} className="p-6 text-center text-slate-500">
                                 Todas las tiendas del filtro están cubiertas frente a su política
                                 de stock.
                               </td>
@@ -1867,11 +1869,17 @@ export default function ProductModule({
                                       : 'Reposición'}
                                   </span>
                                 </td>
+                                <td className="px-2.5 py-2 text-right font-extrabold text-slate-950">
+                                  {fmtMillions(a.sales)}
+                                </td>
+                                <td className="px-2.5 py-2 text-right font-bold text-slate-800">
+                                  {fmtInt(a.units)}
+                                </td>
                                 <td className="px-2.5 py-2 text-right font-extrabold text-[#E11D48]">
                                   {fmtInt(a.stock)}
                                 </td>
                                 <td className="px-2.5 py-2 text-right font-semibold text-slate-700">
-                                  {fmtInt(a.policyStock)}
+                                  {fmtInt(Math.round(a.policyStock))}
                                 </td>
                                 <td className="px-2.5 py-2 text-right font-black text-[#E11D48]">
                                   +{fmtInt(a.missingUnits)}
@@ -1906,6 +1914,8 @@ export default function ProductModule({
                             Clima
                           </th>
                           <SortTh label="Línea / Ref" sortKey="descLinea" sortHook={overstockSort} align="left" />
+                          <SortTh label="Venta" sortKey="sales" sortHook={overstockSort} />
+                          <SortTh label="Unds Vend." sortKey="units" sortHook={overstockSort} />
                           <SortTh label="Stock" sortKey="stock" sortHook={overstockSort} />
                           <SortTh label="Política" sortKey="policyStock" sortHook={overstockSort} />
                           <SortTh label="Excedente" sortKey="excessUnits" sortHook={overstockSort} />
@@ -1919,12 +1929,12 @@ export default function ProductModule({
                       <tbody className="divide-y divide-slate-100">
                         {overstockSort.sortedRows.length === 0 ? (
                           <tr>
-                            <td colSpan={9} className="p-6 text-center text-slate-500">
+                            <td colSpan={11} className="p-6 text-center text-slate-500">
                               Sin alertas críticas de sobrestock en este filtro.
                             </td>
                           </tr>
                         ) : (
-                          overstockSort.sortedRows.slice(0, 60).map((ov) => (
+                          overstockSort.sortedRows.slice(0, 100).map((ov) => (
                             <tr key={ov.key} className="hover:bg-slate-50">
                               <td className="px-2.5 py-2 font-bold text-slate-900">
                                 <div>{ov.storeName}</div>
@@ -1944,11 +1954,17 @@ export default function ProductModule({
                                   {ov.isBasic ? ` · Básico ${ov.ref2}` : ''}
                                 </div>
                               </td>
+                              <td className="px-2.5 py-2 text-right font-extrabold text-slate-950">
+                                {fmtMillions(ov.sales)}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-bold text-slate-800">
+                                {fmtInt(ov.units)}
+                              </td>
                               <td className="px-2.5 py-2 text-right font-extrabold text-amber-800">
                                 {fmtInt(ov.stock)}
                               </td>
                               <td className="px-2.5 py-2 text-right text-slate-700">
-                                {fmtInt(ov.policyStock)}
+                                {fmtInt(Math.round(ov.policyStock))}
                               </td>
                               <td className="px-2.5 py-2 text-right font-black text-amber-700">
                                 +{fmtInt(ov.excessUnits)}
