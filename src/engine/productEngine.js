@@ -599,7 +599,11 @@ function accumulateTupleIntoBucket(bucket, t) {
 
   if (policyStock > 0 && stock <= 0) {
     bucket.outOfStockRows += 1;
-  } else if (policyStock > 0 && stock / policyStock < 0.65) {
+  } else if (
+    policyStock >= 4 &&
+    stock < policyStock * 0.92 &&
+    policyStock - Math.max(0, stock) >= 3
+  ) {
     bucket.lowStockRows += 1;
   } else if (policyStock > 0 && stock / policyStock >= 1.5 && stock >= 15) {
     bucket.overStockRows += 1;
@@ -891,17 +895,35 @@ export function computeProductAnalytics({
           ? ppto / Number(t[IDX_PPTO_UND])
           : 75000;
 
-      // 1) Quiebre / Reposición Urgente
-      if (policyStock >= 4 && stock < policyStock * 0.65 && (ppto > 0 || sales > 0 || units > 0 || policyStock >= 10)) {
-        const missingUnits = Math.max(1, Math.round(policyStock - Math.max(0, stock)));
-        const covPct = (Math.max(0, stock) / policyStock) * 100;
-        const stItem =
-          units + Math.max(0, stock) > 0 && units > 0
-            ? (units / (units + Math.max(0, stock))) * 100
-            : 0;
-        const salesAtRisk = missingUnits * estUnitPrice * (stItem > 0 ? Math.min(1, stItem / 55) : 0.55);
+      const itemMonthsInv = units > 0 ? Math.max(0, stock) / units : stock > 0 ? 12 : 0;
+      const itemST =
+        units + Math.max(0, stock) > 0 && units > 0
+          ? (units / (units + Math.max(0, stock))) * 100
+          : 0;
+
+      // 1) Necesidad de Reposición / Quiebre (TODAS las tiendas por debajo de su Política de Stock)
+      // Incluye críticos (<50% o stock 0), altos (50-74% o <0.9m en clima clave) y reposición (75-91%)
+      const rawMissingUnits = Math.round(policyStock - Math.max(0, stock));
+      const covPct = policyStock > 0 ? (Math.max(0, stock) / policyStock) * 100 : 100;
+      const needsReplenishment =
+        policyStock >= 4 &&
+        stock < policyStock &&
+        (stock <= 0 || (rawMissingUnits >= 3 && covPct < 92)) &&
+        (ppto > 0 || sales > 0 || units > 0 || policyStock >= 10);
+
+      if (needsReplenishment) {
+        const missingUnits = Math.max(1, rawMissingUnits);
+        const salesAtRisk =
+          missingUnits * estUnitPrice * (itemST > 0 ? Math.min(1, itemST / 55) : 0.55);
         const climateBoost = rel.isPriority ? 1.65 : rel.isLowAffinity ? 0.55 : 1.0;
-        const zeroBoost = stock <= 0 ? 1.35 : 1.0;
+        const zeroBoost = stock <= 0 ? 1.35 : covPct < 50 ? 1.2 : 1.0;
+        const severity =
+          stock <= 0 || covPct < 50 || (itemMonthsInv < 0.45 && units > 0)
+            ? 'CRITICO'
+            : covPct < 75 || (itemMonthsInv < 0.9 && rel.isPriority)
+            ? 'ALTO'
+            : 'REPOSICION';
+        const complianceItem = ppto > 0 ? (sales / ppto) * 100 : 0;
 
         rawShortageCandidates.push({
           key: `${st.id}|${refKey}`,
@@ -925,25 +947,22 @@ export function computeProductAnalytics({
           missingUnits,
           policyCoveragePct: covPct,
           units,
+          pptoUnits: Number(t[IDX_PPTO_UND]) || 0,
           sales,
           ppto,
-          sellThrough: stItem,
+          compliance: complianceItem,
+          sellThrough: itemST,
+          monthsInv: itemMonthsInv,
           estUnitPrice,
           salesAtRisk,
           isClimatePriority: rel.isPriority,
           climateReason: rel.salesReason,
-          severity: stock <= 0 ? 'CRITICO' : covPct < 35 ? 'ALTO' : 'MEDIO',
+          severity,
           priorityScore: salesAtRisk * climateBoost * zeroBoost,
         });
       }
 
       // 2) Sobrestock / Lento Movimiento
-      const itemMonthsInv = units > 0 ? Math.max(0, stock) / units : stock > 0 ? 12 : 0;
-      const itemST =
-        units + Math.max(0, stock) > 0 && units > 0
-          ? (units / (units + Math.max(0, stock))) * 100
-          : 0;
-
       if (
         stock >= 15 &&
         ((policyStock > 0 && stock / policyStock >= 1.55) ||
@@ -998,7 +1017,7 @@ export function computeProductAnalytics({
             ? Math.floor(stock * 0.45)
             : 0;
         const needForTransfer =
-          policyStock >= 4 && stock < policyStock * 0.65 && (ppto > 0 || units > 0 || sales > 0)
+          policyStock >= 4 && stock < policyStock * 0.85 && (ppto > 0 || units > 0 || sales > 0)
             ? Math.ceil(policyStock - Math.max(0, stock))
             : 0;
 
@@ -1084,13 +1103,118 @@ export function computeProductAnalytics({
     }))
     .sort((a, b) => b.sales - a.sales || b.stock - a.stock);
 
-  // Consolidar alertas de quiebre por Línea + Clima (ideal para correos al área de producto y decisiones rápidas)
+  // Helper para consolidar tiendas dentro de un grupo de necesidad (evita duplicar tiendas y conserva TODAS sin recortar)
+  const accumulateStoreIntoShortageGroup = (group, item) => {
+    group.affectedStores.add(item.storeId);
+    if (item.stock <= 0) group.zeroStockStores.add(item.storeId);
+    if (item.severity === 'CRITICO') group.criticalStores.add(item.storeId);
+    group.missingUnits += item.missingUnits;
+    group.stock += Math.max(0, item.stock);
+    group.policyStock += item.policyStock;
+    group.sales += item.sales;
+    group.ppto += item.ppto;
+    group.units += item.units;
+    group.salesAtRisk += item.salesAtRisk;
+    group.priorityScore += item.priorityScore;
+
+    const prevSt = group.storesMap.get(item.storeId);
+    if (!prevSt) {
+      group.storesMap.set(item.storeId, {
+        storeId: item.storeId,
+        storeName: item.storeName,
+        cityName: item.cityName,
+        leaderShort: item.leaderShort,
+        climate: item.climate,
+        climateLabel: item.climateLabel,
+        climateShort: item.climateShort,
+        isClimatePriority: item.isClimatePriority,
+        climateReason: item.climateReason,
+        stock: Math.max(0, item.stock),
+        policyStock: item.policyStock,
+        missingUnits: item.missingUnits,
+        units: item.units,
+        pptoUnits: item.pptoUnits || 0,
+        sales: item.sales,
+        ppto: item.ppto,
+        salesAtRisk: item.salesAtRisk,
+        priorityScore: item.priorityScore,
+        hasZeroStock: item.stock <= 0,
+        refs: [
+          {
+            ref2: item.ref2,
+            genderLabel: item.genderLabel,
+            isBasic: item.isBasic,
+            talla: item.talla,
+            stock: item.stock,
+            policyStock: item.policyStock,
+            missingUnits: item.missingUnits,
+          },
+        ],
+      });
+    } else {
+      prevSt.stock += Math.max(0, item.stock);
+      prevSt.policyStock += item.policyStock;
+      prevSt.missingUnits += item.missingUnits;
+      prevSt.units += item.units;
+      prevSt.pptoUnits += item.pptoUnits || 0;
+      prevSt.sales += item.sales;
+      prevSt.ppto += item.ppto;
+      prevSt.salesAtRisk += item.salesAtRisk;
+      prevSt.priorityScore += item.priorityScore;
+      if (item.stock <= 0) prevSt.hasZeroStock = true;
+      prevSt.refs.push({
+        ref2: item.ref2,
+        genderLabel: item.genderLabel,
+        isBasic: item.isBasic,
+        talla: item.talla,
+        stock: item.stock,
+        policyStock: item.policyStock,
+        missingUnits: item.missingUnits,
+      });
+    }
+  };
+
+  const finalizeShortageGroupStores = (storesMap) =>
+    Array.from(storesMap.values())
+      .map((s) => {
+        const policyCoveragePct = s.policyStock > 0 ? (s.stock / s.policyStock) * 100 : 0;
+        const sellThrough =
+          s.units + s.stock > 0 && s.units > 0 ? (s.units / (s.units + s.stock)) * 100 : 0;
+        const monthsInv = s.units > 0 ? s.stock / s.units : s.stock > 0 ? 12 : 0;
+        const compliance = s.ppto > 0 ? (s.sales / s.ppto) * 100 : 0;
+        const severity =
+          s.hasZeroStock || policyCoveragePct < 50 || (monthsInv < 0.45 && s.units > 0)
+            ? 'CRITICO'
+            : policyCoveragePct < 75 || (monthsInv < 0.9 && s.isClimatePriority)
+            ? 'ALTO'
+            : 'REPOSICION';
+        return {
+          ...s,
+          policyCoveragePct,
+          sellThrough,
+          monthsInv,
+          compliance,
+          severity,
+        };
+      })
+      .sort(
+        (a, b) =>
+          (b.isClimatePriority ? 1 : 0) - (a.isClimatePriority ? 1 : 0) ||
+          b.missingUnits - a.missingUnits ||
+          a.policyCoveragePct - b.policyCoveragePct
+      );
+
+  // Consolidar por Línea + Clima (conservando TODAS las tiendas afectadas)
   const shortageByLineClimateMap = new Map();
+  // Consolidar por Línea completa (TODAS las tiendas sin importar clima, ideal para correos por línea/zona)
+  const shortageByLineMap = new Map();
+
   rawShortageCandidates.forEach((item) => {
-    const k = `${item.descLinea}|${item.climate}`;
-    if (!shortageByLineClimateMap.has(k)) {
-      shortageByLineClimateMap.set(k, {
-        key: k,
+    // 1) Línea + Clima
+    const kLC = `${item.descLinea}|${item.climate}`;
+    if (!shortageByLineClimateMap.has(kLC)) {
+      shortageByLineClimateMap.set(kLC, {
+        key: kLC,
         descLinea: item.descLinea,
         climate: item.climate,
         climateLabel: item.climateLabel,
@@ -1099,6 +1223,7 @@ export function computeProductAnalytics({
         climateReason: item.climateReason,
         affectedStores: new Set(),
         zeroStockStores: new Set(),
+        criticalStores: new Set(),
         missingUnits: 0,
         stock: 0,
         policyStock: 0,
@@ -1107,52 +1232,123 @@ export function computeProductAnalytics({
         units: 0,
         salesAtRisk: 0,
         priorityScore: 0,
-        topStores: [],
+        storesMap: new Map(),
       });
     }
-    const g = shortageByLineClimateMap.get(k);
-    g.affectedStores.add(item.storeId);
-    if (item.stock <= 0) g.zeroStockStores.add(item.storeId);
-    g.missingUnits += item.missingUnits;
-    g.stock += Math.max(0, item.stock);
-    g.policyStock += item.policyStock;
-    g.sales += item.sales;
-    g.ppto += item.ppto;
-    g.units += item.units;
-    g.salesAtRisk += item.salesAtRisk;
-    g.priorityScore += item.priorityScore;
-    g.topStores.push({
-      storeId: item.storeId,
-      storeName: item.storeName,
-      missingUnits: item.missingUnits,
-      stock: item.stock,
-      policyStock: item.policyStock,
-      ref2: item.ref2,
-      genderLabel: item.genderLabel,
-    });
+    accumulateStoreIntoShortageGroup(shortageByLineClimateMap.get(kLC), item);
+
+    // 2) Línea completa (todas las tiendas del alcance)
+    const kL = item.descLinea;
+    if (!shortageByLineMap.has(kL)) {
+      shortageByLineMap.set(kL, {
+        key: kL,
+        descLinea: item.descLinea,
+        affectedStores: new Set(),
+        zeroStockStores: new Set(),
+        criticalStores: new Set(),
+        climateCounts: {},
+        priorityClimates: new Set(),
+        primaryReason: '',
+        missingUnits: 0,
+        stock: 0,
+        policyStock: 0,
+        sales: 0,
+        ppto: 0,
+        units: 0,
+        salesAtRisk: 0,
+        priorityScore: 0,
+        storesMap: new Map(),
+      });
+    }
+    const lineGroup = shortageByLineMap.get(kL);
+    accumulateStoreIntoShortageGroup(lineGroup, item);
+    if (item.isClimatePriority) {
+      lineGroup.priorityClimates.add(item.climate);
+      if (!lineGroup.primaryReason) lineGroup.primaryReason = item.climateReason;
+    }
   });
 
   const shortageSummaryByLineClimate = Array.from(shortageByLineClimateMap.values())
-    .map((g) => ({
-      ...g,
-      affectedStoresCount: g.affectedStores.size,
-      zeroStockStoresCount: g.zeroStockStores.size,
-      policyCoveragePct: g.policyStock > 0 ? (g.stock / g.policyStock) * 100 : 0,
-      sellThrough:
-        g.units + g.stock > 0 && g.units > 0 ? (g.units / (g.units + g.stock)) * 100 : 0,
-      topStores: g.topStores
-        .sort((a, b) => b.missingUnits - a.missingUnits)
-        .slice(0, 5),
-    }))
+    .map((g) => {
+      const allStores = finalizeShortageGroupStores(g.storesMap);
+      return {
+        key: g.key,
+        descLinea: g.descLinea,
+        climate: g.climate,
+        climateLabel: g.climateLabel,
+        climateShort: g.climateShort,
+        isClimatePriority: g.isClimatePriority,
+        climateReason: g.climateReason,
+        affectedStoresCount: g.affectedStores.size,
+        zeroStockStoresCount: g.zeroStockStores.size,
+        criticalStoresCount: g.criticalStores.size,
+        missingUnits: g.missingUnits,
+        stock: g.stock,
+        policyStock: g.policyStock,
+        sales: g.sales,
+        ppto: g.ppto,
+        units: g.units,
+        salesAtRisk: g.salesAtRisk,
+        priorityScore: g.priorityScore,
+        policyCoveragePct: g.policyStock > 0 ? (g.stock / g.policyStock) * 100 : 0,
+        sellThrough:
+          g.units + g.stock > 0 && g.units > 0 ? (g.units / (g.units + g.stock)) * 100 : 0,
+        stores: allStores,
+        topStores: allStores,
+      };
+    })
+    .sort((a, b) => b.priorityScore - a.priorityScore);
+
+  const shortageSummaryByLine = Array.from(shortageByLineMap.values())
+    .map((g) => {
+      const allStores = finalizeShortageGroupStores(g.storesMap);
+      const climateCounts = {};
+      allStores.forEach((st) => {
+        climateCounts[st.climate] = (climateCounts[st.climate] || 0) + 1;
+      });
+      const dominantClimate =
+        Object.entries(climateCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'TEMPLADO';
+      const dominantInfo = CLIMATE_INFO[dominantClimate] || CLIMATE_INFO.TEMPLADO;
+      const isClimatePriority = g.priorityClimates.size > 0;
+      const climateReason =
+        g.primaryReason ||
+        getClimateLineRelevance(dominantClimate, g.descLinea).salesReason;
+
+      return {
+        key: g.key,
+        descLinea: g.descLinea,
+        dominantClimate,
+        climateLabel: dominantInfo.label,
+        climateShort: dominantInfo.shortLabel,
+        climateCounts,
+        isClimatePriority,
+        climateReason,
+        affectedStoresCount: allStores.length,
+        zeroStockStoresCount: g.zeroStockStores.size,
+        criticalStoresCount: g.criticalStores.size,
+        missingUnits: g.missingUnits,
+        stock: g.stock,
+        policyStock: g.policyStock,
+        sales: g.sales,
+        ppto: g.ppto,
+        units: g.units,
+        salesAtRisk: g.salesAtRisk,
+        priorityScore: g.priorityScore,
+        policyCoveragePct: g.policyStock > 0 ? (g.stock / g.policyStock) * 100 : 0,
+        sellThrough:
+          g.units + g.stock > 0 && g.units > 0 ? (g.units / (g.units + g.stock)) * 100 : 0,
+        stores: allStores,
+      };
+    })
     .sort((a, b) => b.priorityScore - a.priorityScore);
 
   const shortageAlerts = rawShortageCandidates
     .sort((a, b) => b.priorityScore - a.priorityScore)
-    .slice(0, 120);
+    .slice(0, 500);
 
   const overstockAlerts = rawOverstockCandidates
     .sort((a, b) => b.priorityScore - a.priorityScore)
-    .slice(0, 120);
+    .slice(0, 200);
 
   // Estrellas del portafolio
   const starLines = byLine
@@ -1187,11 +1383,16 @@ export function computeProductAnalytics({
 
     const donors = entry.donors
       .map((d) => ({ ...d, remaining: d.available }))
-      .sort((a, b) => (b.isLowAffinity ? 1 : 0) - (a.isLowAffinity ? 1 : 0) || b.available - a.available);
+      .sort(
+        (a, b) =>
+          (b.isLowAffinity ? 1 : 0) - (a.isLowAffinity ? 1 : 0) || b.available - a.available
+      );
 
     const receivers = entry.receivers
       .map((r) => ({ ...r, remaining: r.needed }))
-      .sort((a, b) => (b.isPriority ? 1 : 0) - (a.isPriority ? 1 : 0) || b.needed - a.needed);
+      .sort(
+        (a, b) => (b.isPriority ? 1 : 0) - (a.isPriority ? 1 : 0) || b.needed - a.needed
+      );
 
     receivers.forEach((rec) => {
       if (rec.remaining < 4) return;
@@ -1272,12 +1473,13 @@ export function computeProductAnalytics({
 
   // Recomendaciones ejecutivas automáticas (bullets de alto impacto)
   const recommendations = [];
-  const topClimateShortage = shortageSummaryByLineClimate.find((x) => x.isClimatePriority) || shortageSummaryByLineClimate[0];
-  if (topClimateShortage) {
+  const topLineShortage =
+    shortageSummaryByLine.find((x) => x.isClimatePriority) || shortageSummaryByLine[0];
+  if (topLineShortage) {
     recommendations.push({
       tone: 'danger',
-      title: `Priorizar reposición de ${topClimateShortage.descLinea} en ${topClimateShortage.climateLabel}`,
-      detail: `${topClimateShortage.affectedStoresCount} tienda(s) están por debajo de su política (cobertura ${topClimateShortage.policyCoveragePct.toFixed(0)}%, faltan ${fmtInt(topClimateShortage.missingUnits)} unds). Es ${topClimateShortage.climateReason}; venta en riesgo aprox. ${fmtMillions(topClimateShortage.salesAtRisk)}.`,
+      title: `Priorizar reposición de ${topLineShortage.descLinea} en ${topLineShortage.affectedStoresCount} tienda(s)`,
+      detail: `Faltan ${fmtInt(topLineShortage.missingUnits)} unds frente a política (cobertura ${topLineShortage.policyCoveragePct.toFixed(0)}% · Sell-Through ${topLineShortage.sellThrough.toFixed(0)}%). ${topLineShortage.climateReason}; venta en riesgo aprox. ${fmtMillions(topLineShortage.salesAtRisk)}.`,
     });
   }
 
@@ -1291,7 +1493,7 @@ export function computeProductAnalytics({
     recommendations.push({
       tone: 'info',
       title: `Activar traslados internos antes de pedir nueva producción`,
-      detail: `Se detectaron ${transferSuggestions.length} cruces entre tiendas con excedente y tiendas en quiebre. Los 20 prioritarios mueven ${fmtInt(topUnits)} unds (potencial de venta ${fmtMillions(topVal)}).`,
+      detail: `Se detectaron ${transferSuggestions.length} cruces entre tiendas con excedente y tiendas con necesidad. Los 20 prioritarios mueven ${fmtInt(topUnits)} unds (potencial de venta ${fmtMillions(topVal)}).`,
     });
   }
 
@@ -1339,6 +1541,7 @@ export function computeProductAnalytics({
     byStore,
     byReference,
     shortageAlerts,
+    shortageSummaryByLine,
     shortageSummaryByLineClimate,
     overstockAlerts,
     starLines,
@@ -1361,6 +1564,39 @@ export function computeProductAnalytics({
 // GENERADOR DE CORREOS PREDETERMINADOS AL ÁREA DE PRODUCTO (DINÁMICO POR FILTROS)
 // ============================================================================
 
+function buildStoreJustificationText(s) {
+  const parts = [];
+  if (s.isClimatePriority) {
+    const reason = String(s.climateReason || '').trim();
+    const mentionsClimate = reason.toLowerCase().includes(s.climateLabel.toLowerCase());
+    parts.push(
+      mentionsClimate
+        ? `es ${reason}`
+        : `en ${s.climateLabel.toLowerCase()} es ${reason}`
+    );
+  } else {
+    parts.push(`mantiene demanda activa en ${s.climateLabel.toLowerCase()}`);
+  }
+
+  if (s.stock <= 0) {
+    parts.push('está completamente agotada (stock 0)');
+  } else if (s.monthsInv > 0 && s.monthsInv < 1.0) {
+    parts.push(`le quedan solo ${s.monthsInv.toFixed(1)} meses de inventario`);
+  } else if (s.policyCoveragePct < 75) {
+    parts.push(`opera apenas al ${s.policyCoveragePct.toFixed(0)}% de su política de stock`);
+  } else {
+    parts.push(`está por debajo de su política (${s.policyCoveragePct.toFixed(0)}%) y requiere refuerzo para sostener venta`);
+  }
+
+  if (s.ppto > 0 && s.compliance < 95) {
+    parts.push(`va al ${s.compliance.toFixed(0)}% del presupuesto`);
+  } else if (s.ppto > 0 && s.compliance >= 100) {
+    parts.push(`supera su presupuesto (${s.compliance.toFixed(0)}%) y corre riesgo de frenarse sin stock`);
+  }
+
+  return parts.join('; ');
+}
+
 export function buildProductAreaEmail({
   analytics,
   scopeTitle = 'Red Nacional Quest',
@@ -1382,7 +1618,7 @@ export function buildProductAreaEmail({
     totals,
     byStore,
     byClimate,
-    shortageSummaryByLineClimate,
+    shortageSummaryByLine = [],
     shortageAlerts,
     overstockAlerts,
     transferSuggestions,
@@ -1391,10 +1627,11 @@ export function buildProductAreaEmail({
 
   const isSingleStore = byStore.length === 1;
   const singleStore = isSingleStore ? byStore[0] : null;
+  const isFocusedLine = shortageSummaryByLine.length === 1;
 
   const focusTag =
     focusMode === 'quiebres'
-      ? 'Reposición Urgente y Quiebres de Inventario'
+      ? 'Solicitud de Reposición de Inventario'
       : focusMode === 'sobrestock'
       ? 'Plan de Evacuación de Sobrestock y Traslados'
       : 'Necesidades de Producto, Reposición y Gestión de Inventario 360°';
@@ -1405,9 +1642,9 @@ export function buildProductAreaEmail({
   lines.push('Hola equipo de Producto y Planeación de Inventario,');
   lines.push('');
   lines.push(
-    `Compartimos el diagnóstico actualizado de inventario y necesidades prioritarias para ${scopeTitle}${
+    `Compartimos la solicitud detallada de inventario y necesidades de reposición para ${scopeTitle}${
       periodLabel ? ` (${periodLabel})` : ''
-    }, construido con base en el comportamiento de venta, rotación (Sell-Through), política de stock y clima de cada tienda.`
+    }, sustentada en las ventas reales, rotación (Sell-Through), meses de inventario, política de stock y clima de cada tienda.`
   );
 
   if (isSingleStore && singleStore) {
@@ -1424,7 +1661,7 @@ export function buildProductAreaEmail({
   }
 
   lines.push('');
-  lines.push('1. RESUMEN EJECUTIVO DEL INVENTARIO Y VENTA');
+  lines.push('1. RESUMEN DEL INVENTARIO Y VENTA DEL ALCANCE');
   lines.push(
     `- Venta vs Presupuesto: ${fmtMillions(totals.sales)} vs ${fmtMillions(totals.ppto)} (${totals.compliance.toFixed(1)}% cumplimiento${
       totals.varSalesYoY !== null
@@ -1452,52 +1689,82 @@ export function buildProductAreaEmail({
     );
   }
 
-  // SECCIÓN DE QUIEBRES Y REPOSICIÓN CON CONTEXTO DE CLIMA
+  // SECCIÓN 2: LISTADO COMPLETO DE NECESIDADES DE REPOSICIÓN TIENDA POR TIENDA (SIN RECORTAR)
   if (focusMode === 'completo' || focusMode === 'quiebres') {
     lines.push('');
-    lines.push('2. NECESIDADES PRIORITARIAS DE REPOSICIÓN Y SU IMPORTANCIA PARA LA VENTA');
+    lines.push(
+      '2. NECESIDADES DE REPOSICIÓN TIENDA POR TIENDA (CON ARGUMENTOS COMERCIALES Y DE CLIMA)'
+    );
 
-    if (shortageSummaryByLineClimate.length === 0) {
+    if (shortageSummaryByLine.length === 0) {
       lines.push(
-        '- No se registran quiebres críticos por debajo del 65% de la política de stock en este alcance.'
+        '- Todas las tiendas del alcance se encuentran cubiertas frente a su política de stock.'
       );
     } else {
-      const topGroups = shortageSummaryByLineClimate.slice(0, 6);
-      topGroups.forEach((g, idx) => {
-        const priorityTag = g.isClimatePriority
-          ? ` [PRIORIDAD CLIMA ${g.climateShort.toUpperCase()}]`
-          : '';
+      // Si filtraron 1 zona (<=30 tiendas) o 1 línea específica o modo 'quiebres', mostramos TODAS las líneas/tiendas sin recortes
+      const maxLineGroups = isFocusedLine || byStore.length <= 35 ? shortageSummaryByLine.length : 8;
+      const targetGroups = shortageSummaryByLine.slice(0, maxLineGroups);
+
+      targetGroups.forEach((g, idx) => {
+        const climateDist = Object.entries(g.climateCounts || {})
+          .sort((a, b) => b[1] - a[1])
+          .map(([cid, cnt]) => `${cnt} en ${CLIMATE_INFO[cid]?.shortLabel || cid}`)
+          .join(', ');
+
+        lines.push('');
         lines.push(
-          `${idx + 1}) ${g.descLinea.toUpperCase()} · ${g.climateLabel}${priorityTag}:`
+          `${idx + 1}) ${g.descLinea.toUpperCase()} — ${g.affectedStoresCount} tienda(s) con necesidad (${climateDist})`
         );
         lines.push(
-          `   - Importancia comercial: En ${g.climateLabel.toLowerCase()} es ${g.climateReason}. Su Sell-Through actual es del ${g.sellThrough.toFixed(0)}%.`
+          `   • Total a reponer: +${fmtInt(g.missingUnits)} unds (Stock ${fmtInt(g.stock)} vs Política ${fmtInt(g.policyStock)} · Cobertura ${g.policyCoveragePct.toFixed(0)}% · Sell-Through ${g.sellThrough.toFixed(0)}% · Venta en riesgo ${fmtMillions(g.salesAtRisk)}).`
         );
         lines.push(
-          `   - Necesidad exacta: Cobertura al ${g.policyCoveragePct.toFixed(0)}% de la política (Stock ${fmtInt(g.stock)} vs Política ${fmtInt(g.policyStock)} unds). Faltan ${fmtInt(g.missingUnits)} unds en ${g.affectedStoresCount} tienda(s)${g.zeroStockStoresCount > 0 ? ` (${g.zeroStockStoresCount} en stock 0)` : ''}.`
+          `   • Importancia para la venta: ${g.climateReason.charAt(0).toUpperCase() + g.climateReason.slice(1)}.`
         );
-        lines.push(
-          `   - Impacto estimado en venta si no se repone: ${fmtMillions(g.salesAtRisk)}.`
-        );
-        if (!isSingleStore && g.topStores.length > 0) {
-          const storeList = g.topStores
-            .slice(0, 3)
-            .map(
-              (s) =>
-                `${s.storeName} (faltan ${fmtInt(s.missingUnits)} unds; stock ${fmtInt(s.stock)}/${fmtInt(s.policyStock)})`
-            )
-            .join('; ');
-          lines.push(`   - Tiendas más críticas: ${storeList}.`);
+
+        if (!isSingleStore && g.stores.length > 0) {
+          // Si es 1 línea específica, o <= 40 tiendas en el grupo, o zona filtrada -> listar EL 100% DE LAS TIENDAS
+          const showAllStores = isFocusedLine || byStore.length <= 40 || g.stores.length <= 25;
+          const storesToList = showAllStores ? g.stores : g.stores.slice(0, 15);
+
+          lines.push(
+            `   • Detalle completo de tiendas que necesitan ${g.descLinea} (${storesToList.length} de ${g.stores.length}):`
+          );
+
+          storesToList.forEach((st, sIdx) => {
+            const sevLabel =
+              st.severity === 'CRITICO'
+                ? 'CRÍTICO'
+                : st.severity === 'ALTO'
+                ? 'PRIORIDAD ALTA'
+                : 'REPOSICIÓN';
+            const arg = buildStoreJustificationText(st);
+            lines.push(
+              `     ${sIdx + 1}. ${st.storeName} [${st.climateLabel} · ${sevLabel}]: Stock ${fmtInt(st.stock)} vs Política ${fmtInt(st.policyStock)} -> Solicitar +${fmtInt(st.missingUnits)} unds (Cob. ${st.policyCoveragePct.toFixed(0)}% · Vendió ${fmtInt(st.units)} unds · Sell-Through ${st.sellThrough.toFixed(0)}% · ${st.monthsInv.toFixed(1)} meses inv.${st.ppto > 0 ? ` · Cumpl. ${st.compliance.toFixed(0)}%` : ''} · Riesgo ${fmtMillions(st.salesAtRisk)}). Argumento: ${arg}.`
+            );
+          });
+
+          if (!showAllStores && g.stores.length > storesToList.length) {
+            lines.push(
+              `     (... y ${g.stores.length - storesToList.length} tienda(s) adicional(es); filtra por esta línea o por zona para listar el 100% tienda por tienda.)`
+            );
+          }
         }
       });
 
-      // Si es 1 sola tienda, detallar las referencias exactas en quiebre
+      // Si es 1 sola tienda, listar TODAS las referencias/líneas faltantes de esa tienda
       if (isSingleStore && shortageAlerts.length > 0) {
         lines.push('');
-        lines.push('   Detalle de referencias/líneas prioritarias en esta tienda:');
-        shortageAlerts.slice(0, 8).forEach((a) => {
+        lines.push(`   Detalle completo de necesidades en ${singleStore.name}:`);
+        shortageAlerts.forEach((a, idx) => {
+          const sevLabel =
+            a.severity === 'CRITICO'
+              ? 'CRÍTICO'
+              : a.severity === 'ALTO'
+              ? 'PRIORIDAD ALTA'
+              : 'REPOSICIÓN';
           lines.push(
-            `   • ${a.descLinea} (${a.genderLabel}${a.isBasic ? ` · Ref ${a.ref2}` : ''}): Stock ${fmtInt(a.stock)} vs Política ${fmtInt(a.policyStock)} -> Solicitar +${fmtInt(a.missingUnits)} unds${a.isClimatePriority ? ` (${a.climateReason})` : ''}.`
+            `   ${idx + 1}. ${a.descLinea} (${a.genderLabel}${a.isBasic ? ` · Básico ${a.ref2}` : ''}) [${sevLabel}]: Stock ${fmtInt(a.stock)} vs Política ${fmtInt(a.policyStock)} -> Solicitar +${fmtInt(a.missingUnits)} unds (Cob. ${a.policyCoveragePct.toFixed(0)}% · Sell-Through ${a.sellThrough.toFixed(0)}% · ${a.monthsInv.toFixed(1)} meses inv. · Riesgo ${fmtMillions(a.salesAtRisk)}).`
           );
         });
       }
@@ -1514,17 +1781,19 @@ export function buildProductAreaEmail({
     );
 
     if (transferSuggestions.length > 0) {
-      lines.push('   Traslados sugeridos entre tiendas (para cubrir quiebres de forma inmediata):');
-      transferSuggestions.slice(0, 6).forEach((tr, idx) => {
+      lines.push(
+        '   Traslados sugeridos entre tiendas (para cubrir parte de estas necesidades de inmediato):'
+      );
+      transferSuggestions.slice(0, 10).forEach((tr, idx) => {
         lines.push(
-          `   ${idx + 1}) ${tr.descLinea}${tr.isBasic ? ` (Ref ${tr.ref2})` : ''} (${tr.genderLabel}): Mover ${fmtInt(tr.unitsToMove)} unds desde ${tr.fromStoreName} [${tr.fromClimateShort}] hacia ${tr.toStoreName} [${tr.toClimateShort}] — ${tr.reason}.`
+          `   ${idx + 1}) ${tr.descLinea}${tr.isBasic ? ` (Ref ${tr.ref2})` : ''} (${tr.genderLabel}): Mover ${fmtInt(tr.unitsToMove)} unds desde ${tr.fromStoreName} [${tr.fromClimateShort}, stock ${fmtInt(tr.fromStock)}/${fmtInt(tr.fromPolicy)}] hacia ${tr.toStoreName} [${tr.toClimateShort}, stock ${fmtInt(tr.toStock)}/${fmtInt(tr.toPolicy)}] — ${tr.reason}.`
         );
       });
     }
 
     if (overstockAlerts.length > 0) {
       lines.push('   Focos de sobrestock / baja rotación a revisar (evacuación o redistribución):');
-      overstockAlerts.slice(0, 5).forEach((ov) => {
+      overstockAlerts.slice(0, 8).forEach((ov) => {
         lines.push(
           `   • ${ov.descLinea} en ${ov.storeName} (${ov.climateShort}): Stock ${fmtInt(ov.stock)} vs Política ${fmtInt(ov.policyStock)} (+${fmtInt(ov.excessUnits)} unds excedentes · ${ov.monthsInv.toFixed(1)} meses inv. · ST ${ov.sellThrough.toFixed(0)}%). ${ov.climateReason}.`
         );
@@ -1538,7 +1807,7 @@ export function buildProductAreaEmail({
   if (focusMode === 'completo' && marginAlerts.length > 0) {
     lines.push('');
     lines.push('4. ALERTAS DE RENTABILIDAD Y PRECIO PROMEDIO');
-    marginAlerts.slice(0, 4).forEach((m) => {
+    marginAlerts.slice(0, 5).forEach((m) => {
       lines.push(
         `- ${m.name}: Rentabilidad en ${m.marginPct?.toFixed(1)}%${
           m.varMarginPP !== null
@@ -1557,7 +1826,7 @@ export function buildProductAreaEmail({
     );
   } else {
     lines.push(
-      'Agradecemos priorizar el despacho de las unidades faltantes en las categorías estratégicas por clima (y confirmar disponibilidad de curva de tallas / traslados sugeridos) para proteger el cumplimiento del presupuesto.'
+      'Agradecemos priorizar el despacho de las unidades solicitadas para TODAS las tiendas relacionadas arriba (junto con su curva de tallas y/o autorización de traslados sugeridos) para proteger el cumplimiento del presupuesto.'
     );
   }
   lines.push('');
@@ -1566,16 +1835,16 @@ export function buildProductAreaEmail({
 
   const body = lines.join('\n');
 
-  // Enlace mailto: recortando si excede límites de clientes de correo (~1850 chars)
+  // Enlace mailto: recortando solo si supera el límite técnico del protocolo mailto (~1850 chars)
   const mailtoBody =
     body.length > 1800
-      ? `${body.slice(0, 1720)}\n\n[...Usa el botón "Copiar correo completo" en el tablero para pegar el detalle total sin recortes.]`
+      ? `${body.slice(0, 1700)}\n\n[...Usa el botón "Copiar correo completo" en el tablero para pegar el listado completo de todas las tiendas sin recortes.]`
       : body;
   const mailtoUrl = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(
     mailtoBody
   )}`;
 
-  // Versión compacta lista para WhatsApp
+  // Versión para WhatsApp (incluye todas las tiendas si es 1 línea específica)
   const waLines = [
     `*📦 GESTIÓN DE PRODUCTO · ${scopeTitle.toUpperCase()}*`,
     periodLabel ? `📅 Periodo: ${periodLabel}` : '',
@@ -1584,19 +1853,31 @@ export function buildProductAreaEmail({
     '',
   ].filter(Boolean);
 
-  if (shortageSummaryByLineClimate.length > 0 && focusMode !== 'sobrestock') {
-    waLines.push('*🔴 PRIORIDAD REPOSICIÓN (POR CLIMA):*');
-    shortageSummaryByLineClimate.slice(0, 4).forEach((g) => {
+  if (shortageSummaryByLine.length > 0 && focusMode !== 'sobrestock') {
+    waLines.push('*🔴 NECESIDADES DE REPOSICIÓN:*');
+    if (isFocusedLine) {
+      const g = shortageSummaryByLine[0];
       waLines.push(
-        `• *${g.descLinea}* (${g.climateShort}): faltan *${fmtInt(g.missingUnits)} unds* en ${g.affectedStoresCount} tda(s) | Cob. ${g.policyCoveragePct.toFixed(0)}% | Riesgo ${fmtMillions(g.salesAtRisk)}`
+        `*${g.descLinea}* (${g.affectedStoresCount} tiendas · faltan *+${fmtInt(g.missingUnits)} unds* · ST ${g.sellThrough.toFixed(0)}%):`
       );
-    });
+      g.stores.forEach((st, i) => {
+        waLines.push(
+          `${i + 1}. *${st.storeName}* (${st.climateShort}): *+${fmtInt(st.missingUnits)} unds* (Stock ${fmtInt(st.stock)}/${fmtInt(st.policyStock)} · ST ${st.sellThrough.toFixed(0)}% · ${st.monthsInv.toFixed(1)}m)`
+        );
+      });
+    } else {
+      shortageSummaryByLine.slice(0, 6).forEach((g) => {
+        waLines.push(
+          `• *${g.descLinea}*: faltan *+${fmtInt(g.missingUnits)} unds* en *${g.affectedStoresCount} tda(s)* | Cob. ${g.policyCoveragePct.toFixed(0)}% | ST ${g.sellThrough.toFixed(0)}% | Riesgo ${fmtMillions(g.salesAtRisk)}`
+        );
+      });
+    }
     waLines.push('');
   }
 
   if (transferSuggestions.length > 0) {
-    waLines.push('*🔁 TRASLADOS SUGERIDOS (TOP 3):*');
-    transferSuggestions.slice(0, 3).forEach((tr) => {
+    waLines.push('*🔁 TRASLADOS SUGERIDOS:*');
+    transferSuggestions.slice(0, 4).forEach((tr) => {
       waLines.push(
         `• *${tr.descLinea}*: mover *${fmtInt(tr.unitsToMove)} unds* de ${tr.fromStoreName} (${tr.fromClimateShort}) -> ${tr.toStoreName} (${tr.toClimateShort})`
       );
