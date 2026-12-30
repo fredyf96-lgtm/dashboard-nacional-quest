@@ -102,14 +102,38 @@ export function mergeProductFirestoreChunks(chunkDocs = []) {
  * - Usa el campo `productPeriodKey` (nunca `periodKey`), por lo que el tablero comercial nunca
  *   descarga ni mezcla documentos de producto.
  */
+function readProductLocalCache(periodKey) {
+  if (!periodKey || typeof localStorage === 'undefined') return null;
+  try {
+    const cached = JSON.parse(
+      localStorage.getItem(`${PRODUCT_LOCAL_PREFIX}_${periodKey}`) || 'null'
+    );
+    if (cached?.storesData && typeof cached.storesData === 'object') {
+      return {
+        storesData: cached.storesData,
+        meta: cached.meta || null,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function useProductCloudSync({
   enabled = false,
   periodKey,
   catalogStores = [],
   canWrite = false,
 }) {
-  const [storesData, setStoresData] = useState({});
-  const [productMeta, setProductMeta] = useState(null);
+  const [storesData, setStoresData] = useState(() => {
+    if (!enabled) return {};
+    return readProductLocalCache(periodKey)?.storesData || {};
+  });
+  const [productMeta, setProductMeta] = useState(() => {
+    if (!enabled) return null;
+    return readProductLocalCache(periodKey)?.meta || null;
+  });
   const [syncStatus, setSyncStatus] = useState('idle'); // idle | loading | synced | saving | error
   const [syncError, setSyncError] = useState(null);
   const [lastSyncTime, setLastSyncTime] = useState(null);
