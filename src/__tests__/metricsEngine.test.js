@@ -490,4 +490,61 @@ describe('Motor de cálculos financieros (metricsEngine)', () => {
     expect(analyticsHighCap.excludedTrafficCount).toBe(0);
     expect(analyticsHighCap.cumConversion).toBeGreaterThan(40);
   });
+
+  it('calcula resumen dinámico por canal (todos sin filtro y solo FQ y Q al filtrar una zona con esos canales)', () => {
+    const stores = [
+      { id: 'Q001', canal: 'Q', cia: 1, leader: 'FLOREZ PEÑA FREDY FABIAN', name: 'Q001 - Plaza', phone: '' },
+      { id: 'FQ089', canal: 'FQ', cia: 2, leader: 'FLOREZ PEÑA FREDY FABIAN', name: 'FQ089 - Espinal', phone: '' },
+      { id: 'QST501', canal: 'QST', cia: 1, leader: 'OTRA ZONA', name: 'QST501 - Centro', phone: '' },
+      { id: 'FT001', canal: 'FT', cia: 2, leader: 'OTRA ZONA', name: 'FT001 - Mall', phone: '' },
+    ];
+    const config = {
+      ...INITIAL_CONFIG,
+      storesList: stores,
+      storeNames: Object.fromEntries(stores.map((s) => [s.id, s.name])),
+      storeCanals: Object.fromEntries(stores.map((s) => [s.id, s.canal])),
+      storeLeaders: Object.fromEntries(stores.map((s) => [s.id, s.leader])),
+      storePhones: {},
+    };
+    const records = createEmptyStoreRecords(2026, 12, stores);
+    records.stores.Q001[0] = { ...records.stores.Q001[0], ppto: 10000000, sales: 11000000, salesLY: 10000000, units: 100, tickets: 50, traffic: 250 };
+    records.stores.FQ089[0] = { ...records.stores.FQ089[0], ppto: 20000000, sales: 16000000, salesLY: 15000000, units: 150, tickets: 75, traffic: 400 };
+    records.stores.QST501[0] = { ...records.stores.QST501[0], ppto: 5000000, sales: 4000000, salesLY: 4000000, units: 40, tickets: 20, traffic: 100 };
+    records.stores.FT001[0] = { ...records.stores.FT001[0], ppto: 3000000, sales: 3000000, salesLY: 2500000, units: 30, tickets: 15, traffic: 80 };
+
+    // 1. Sin filtros -> aparecen los 4 canales (FQ, Q, QST, FT)
+    const national = computeDashboardAnalytics({
+      records,
+      config,
+      eventsMap: {},
+      effectiveStartDay: 1,
+      effectiveCutoffDay: 1,
+      storeFilter: 'ALL',
+      activationFilter: 'ALL',
+      visibleStores: stores,
+      activeCatalogStores: stores,
+      daysCount: 31,
+    });
+    expect(national.channelsSummary.map((c) => c.canal).sort()).toEqual(['FQ', 'FT', 'Q', 'QST']);
+    expect(national.channelsSummary[0].canal).toBe('FQ'); // mayor venta (16M)
+
+    // 2. Filtrado a la zona de Fredy -> solo aparecen FQ y Q (sin QST ni FT)
+    const fredyStores = stores.filter((s) => s.leader.includes('FLOREZ'));
+    const fredyZone = computeDashboardAnalytics({
+      records,
+      config,
+      eventsMap: {},
+      effectiveStartDay: 1,
+      effectiveCutoffDay: 1,
+      storeFilter: 'ALL',
+      activationFilter: 'ALL',
+      visibleStores: fredyStores,
+      activeCatalogStores: stores,
+      daysCount: 31,
+    });
+    expect(fredyZone.channelsSummary.map((c) => c.canal)).toEqual(['FQ', 'Q']);
+    expect(fredyZone.channelsSummary[0].compliance).toBeCloseTo(80.0, 1);
+    expect(fredyZone.channelsSummary[1].compliance).toBeCloseTo(110.0, 1);
+    expect(fredyZone.channelsSummary[0].share + fredyZone.channelsSummary[1].share).toBeCloseTo(100, 1);
+  });
 });

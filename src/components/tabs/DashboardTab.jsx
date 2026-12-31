@@ -51,6 +51,10 @@ export default function DashboardTab() {
     effectiveStartDay,
     handleCutoffDayChange,
     analytics,
+    nationalAnalytics,
+    isScopeFiltered,
+    canalFilter,
+    setCanalFilter,
     isGroupedByLeader,
     startDateFormatted,
     cutoffDateFormatted,
@@ -78,10 +82,52 @@ export default function DashboardTab() {
     records,
     eventsMap,
     setActiveTab,
-    startDay,
     rankingIndicator,
     setRankingIndicator,
   } = useDashboard();
+
+  const showCountryRef = Boolean(isScopeFiltered && nationalAnalytics);
+  const nat = nationalAnalytics;
+
+  const formatSignedDiff = (val, suffix = '', decimals = 1) => {
+    if (val === null || val === undefined || !Number.isFinite(val)) return null;
+    const sign = val > 0 ? '+' : '';
+    const formatted = Math.abs(val).toFixed(decimals).replace('.', ',');
+    return `${val < 0 ? '-' : sign}${formatted}${suffix}`;
+  };
+
+  const getDiffColorClass = (val) => {
+    if (val === null || val === undefined || !Number.isFinite(val)) return 'text-slate-500';
+    if (val > 0.05) return 'text-[#059669]';
+    if (val < -0.05) return 'text-[#E11D48]';
+    return 'text-slate-500';
+  };
+
+  const channelsList = analytics.channelsSummary || [];
+  const nationalChannelByCode = React.useMemo(() => {
+    const map = {};
+    (nationalAnalytics?.channelsSummary || []).forEach((ch) => {
+      map[ch.canal] = ch;
+    });
+    return map;
+  }, [nationalAnalytics]);
+
+  const channelGridClass =
+    channelsList.length <= 1
+      ? 'grid-cols-1'
+      : channelsList.length === 2
+      ? 'grid-cols-1 md:grid-cols-2'
+      : channelsList.length === 3
+      ? 'grid-cols-1 md:grid-cols-3'
+      : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4';
+
+  const getChannelBadgeStyle = (code) => {
+    if (code === 'Q') return 'bg-[#0F172A] text-white border-[#0F172A]';
+    if (code === 'FQ') return 'bg-[#0D9488] text-white border-[#0D9488]';
+    if (code === 'QST') return 'bg-[#4F46E5] text-white border-[#4F46E5]';
+    if (code === 'FT') return 'bg-amber-600 text-white border-amber-600';
+    return 'bg-slate-700 text-white border-slate-700';
+  };
 
   return (
     <>
@@ -157,9 +203,16 @@ export default function DashboardTab() {
             {/* BLOQUE EJECUTIVO DE 12 TARJETAS KPI (EXPORTABLE COMO IMAGEN) */}
             <div data-export-card="1" className="space-y-2.5 sm:space-y-3">
               <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300 flex items-center justify-between gap-2">
-                <span>
-                  INDICADORES EJECUTIVOS · {activeScopeLabel} ({dateRangeLabel})
-                </span>
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="truncate">
+                    INDICADORES EJECUTIVOS · {activeScopeLabel} ({dateRangeLabel})
+                  </span>
+                  {showCountryRef && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/90 text-slate-600 border border-slate-300 normal-case tracking-normal">
+                      vs País ({nat.activeStores.length} tdas)
+                    </span>
+                  )}
+                </div>
                 <ExportImageButton
                   filename={`kpis-ejecutivos-${activeScopeLabel}`}
                   variant="light"
@@ -168,229 +221,625 @@ export default function DashboardTab() {
 
               {/* BLOQUE 1 DE 6 KPI CARDS */}
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    PPTO RANGO
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      PPTO RANGO
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                      {fmtMillions(analytics.cumPptoCutoff, 1)}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                      Mes:{' '}
+                      <span className="font-bold text-slate-950">
+                        {fmtMillions(analytics.monthPpto, 1)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                    {fmtMillions(analytics.cumPptoCutoff, 1)}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                    Mes:{' '}
-                    <span className="font-bold text-slate-950">
-                      {fmtMillions(analytics.monthPpto, 1)}
-                    </span>
-                  </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País: <strong className="text-slate-700">{fmtMillions(nat.cumPptoCutoff, 1)}</strong>
+                      </span>
+                      {nat.cumPptoCutoff > 0 && (
+                        <span className="font-bold text-slate-600 shrink-0">
+                          {fmtPct((analytics.cumPptoCutoff / nat.cumPptoCutoff) * 100, 1)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    VENTA RANGO
-                  </div>
-                  <div
-                    className={`text-lg sm:text-2xl font-black mt-1 ${
-                      analytics.cumSalesCutoff < 0 ? 'text-[#E11D48]' : 'text-slate-950'
-                    }`}
-                  >
-                    {fmtMillions(analytics.cumSalesCutoff, 1)}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                    Día corte:{' '}
-                    <span
-                      className={`font-bold ${
-                        (analytics.cutoffRow?.sales || 0) < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      VENTA RANGO
+                    </div>
+                    <div
+                      className={`text-lg sm:text-2xl font-black mt-1 ${
+                        analytics.cumSalesCutoff < 0 ? 'text-[#E11D48]' : 'text-slate-950'
                       }`}
                     >
-                      {fmtMillions(analytics.cutoffRow?.sales || 0, 2)}
-                    </span>
+                      {fmtMillions(analytics.cumSalesCutoff, 1)}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                      Día corte:{' '}
+                      <span
+                        className={`font-bold ${
+                          (analytics.cutoffRow?.sales || 0) < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                        }`}
+                      >
+                        {fmtMillions(analytics.cutoffRow?.sales || 0, 2)}
+                      </span>
+                    </div>
                   </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País: <strong className="text-slate-700">{fmtMillions(nat.cumSalesCutoff, 1)}</strong>
+                      </span>
+                      {nat.cumSalesCutoff > 0 && (
+                        <span className="font-bold text-slate-600 shrink-0">
+                          {fmtPct((analytics.cumSalesCutoff / nat.cumSalesCutoff) * 100, 1)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    % CUMPLIMIENTO
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      % CUMPLIMIENTO
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                      {fmtPct(analytics.cumCompliance, 1)}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                      Del día:{' '}
+                      <span className="font-bold text-slate-950">
+                        {fmtPct(analytics.cutoffRow?.complianceDay || 0, 1)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                    {fmtPct(analytics.cumCompliance, 1)}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                    Del día:{' '}
-                    <span className="font-bold text-slate-950">
-                      {fmtPct(analytics.cutoffRow?.complianceDay || 0, 1)}
-                    </span>
-                  </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span>
+                        País: <strong className="text-slate-700">{fmtPct(nat.cumCompliance, 1)}</strong>
+                      </span>
+                      <span
+                        className={`font-extrabold shrink-0 ${getDiffColorClass(
+                          analytics.cumCompliance - nat.cumCompliance
+                        )}`}
+                      >
+                        {formatSignedDiff(analytics.cumCompliance - nat.cumCompliance, ' pp', 1)}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    DEUDA / COLCHÓN
-                  </div>
-                  <div
-                    className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
-                      analytics.cumDebt
-                    )}`}
-                  >
-                    {fmtMillions(analytics.cumDebt, 1, true)}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                    Día:{' '}
-                    <span
-                      className={`font-bold ${getSignedTextColor(analytics.cutoffRow?.debtDay || 0)}`}
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      DEUDA / COLCHÓN
+                    </div>
+                    <div
+                      className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
+                        analytics.cumDebt
+                      )}`}
                     >
-                      {fmtMillions(analytics.cutoffRow?.debtDay || 0, 1, true)}
-                    </span>
+                      {fmtMillions(analytics.cumDebt, 1, true)}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                      Día:{' '}
+                      <span
+                        className={`font-bold ${getSignedTextColor(analytics.cutoffRow?.debtDay || 0)}`}
+                      >
+                        {fmtMillions(analytics.cutoffRow?.debtDay || 0, 1, true)}
+                      </span>
+                    </div>
                   </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País:{' '}
+                        <strong className={getSignedTextColor(nat.cumDebt)}>
+                          {fmtMillions(nat.cumDebt, 1, true)}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    VENTA PERDIDA REAL
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      VENTA PERDIDA REAL
+                    </div>
+                    <div
+                      className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
+                        analytics.impactAllThree
+                      )}`}
+                    >
+                      {fmtMillions(analytics.impactAllThree, 1, true)}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
+                      {analytics.hasTrafficScope
+                        ? 'Neto Conv. + APF + PPF'
+                        : 'Neto APF + PPF'}
+                    </div>
                   </div>
-                  <div
-                    className={`text-lg sm:text-2xl font-black mt-1 ${getSignedTextColor(
-                      analytics.impactAllThree
-                    )}`}
-                  >
-                    {fmtMillions(analytics.impactAllThree, 1, true)}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
-                    {analytics.hasTrafficScope
-                      ? 'Neto Conv. + APF + PPF'
-                      : 'Neto APF + PPF'}
-                  </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País:{' '}
+                        <strong className={getSignedTextColor(nat.impactAllThree)}>
+                          {fmtMillions(nat.impactAllThree, 1, true)}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    MAYOR PALANCA
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      MAYOR PALANCA
+                    </div>
+                    <div
+                      className={`text-base sm:text-2xl font-black mt-1 truncate ${
+                        analytics.topLosingLever ? 'text-[#E11D48]' : 'text-slate-950'
+                      }`}
+                    >
+                      {analytics.topLosingLever ? analytics.topLosingLever.name : 'En meta'}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
+                      {analytics.topLosingLever ? (
+                        <strong className="text-[#E11D48]">
+                          {fmtMillions(analytics.topLosingLever.impact, 1)}
+                        </strong>
+                      ) : (
+                        'Sin pérdida'
+                      )}
+                    </div>
                   </div>
-                  <div
-                    className={`text-base sm:text-2xl font-black mt-1 truncate ${
-                      analytics.topLosingLever ? 'text-[#E11D48]' : 'text-slate-950'
-                    }`}
-                  >
-                    {analytics.topLosingLever ? analytics.topLosingLever.name : 'En meta'}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
-                    {analytics.topLosingLever ? (
-                      <strong className="text-[#E11D48]">
-                        {fmtMillions(analytics.topLosingLever.impact, 1)}
-                      </strong>
-                    ) : (
-                      'Sin pérdida'
-                    )}
-                  </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País:{' '}
+                        <strong className="text-slate-700">
+                          {nat.topLosingLever ? nat.topLosingLever.name : 'En meta'}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* BLOQUE 2 DE 6 KPI CARDS */}
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 sm:gap-3">
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    CONVERSIÓN (SENSOR)
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      CONVERSIÓN (SENSOR)
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                      {analytics.cumTrafficCutoff > 0
+                        ? fmtPct(analytics.cumConversion, 1)
+                        : 'N/A'}
+                    </div>
+                    <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
+                      {analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
+                        <span className={getSignedTextColor(analytics.impactConv)}>
+                          {analytics.impactConv < 0 ? '▼ ' : '▲ '}
+                          {fmtMillions(analytics.impactConv, 2, true)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-600">
+                          Meta: {fmtPct(config.targetConversion, 1)}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                    {analytics.cumTrafficCutoff > 0
-                      ? fmtPct(analytics.cumConversion, 1)
-                      : 'N/A'}
-                  </div>
-                  <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
-                    {analytics.cumTrafficCutoff > 0 && analytics.cumTicketsCutoff > 0 ? (
-                      <span className={getSignedTextColor(analytics.impactConv)}>
-                        {analytics.impactConv < 0 ? '▼ ' : '▲ '}
-                        {fmtMillions(analytics.impactConv, 2, true)}
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span>
+                        País:{' '}
+                        <strong className="text-slate-700">
+                          {nat.cumTrafficCutoff > 0 ? fmtPct(nat.cumConversion, 1) : 'N/A'}
+                        </strong>
                       </span>
-                    ) : (
-                      <span className="text-slate-600">
-                        Meta: {fmtPct(config.targetConversion, 1)}
+                      {analytics.cumTrafficCutoff > 0 && nat.cumTrafficCutoff > 0 && (
+                        <span
+                          className={`font-extrabold shrink-0 ${getDiffColorClass(
+                            analytics.cumConversion - nat.cumConversion
+                          )}`}
+                        >
+                          {formatSignedDiff(analytics.cumConversion - nat.cumConversion, ' pp', 1)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      APF (ART./FACT.)
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                      {fmtDec(analytics.cumAPF, 2)}
+                    </div>
+                    <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
+                      {analytics.cumTicketsCutoff > 0 && analytics.cumUnitsCutoff !== 0 ? (
+                        <span className={getSignedTextColor(analytics.impactAPF)}>
+                          {analytics.impactAPF < 0 ? '▼ ' : '▲ '}
+                          {fmtMillions(analytics.impactAPF, 2, true)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-950">Meta: {fmtDec(config.targetAPF, 2)}</span>
+                      )}
+                    </div>
+                  </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span>
+                        País: <strong className="text-slate-700">{fmtDec(nat.cumAPF, 2)}</strong>
                       </span>
-                    )}
-                  </div>
+                      {analytics.cumTicketsCutoff > 0 && nat.cumTicketsCutoff > 0 && (
+                        <span
+                          className={`font-extrabold shrink-0 ${getDiffColorClass(
+                            analytics.cumAPF - nat.cumAPF
+                          )}`}
+                        >
+                          {formatSignedDiff(analytics.cumAPF - nat.cumAPF, '', 2)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    APF (ART./FACT.)
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      PPF (TICKET PROM.)
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                      {analytics.cumTicketsCutoff > 0 ? fmtCOP(analytics.cumPPF) : '-'}
+                    </div>
+                    <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
+                      {analytics.cumTicketsCutoff > 0 && analytics.cumSalesCutoff !== 0 ? (
+                        <span className={getSignedTextColor(analytics.impactPPF)}>
+                          {analytics.impactPPF < 0 ? '▼ ' : '▲ '}
+                          {fmtMillions(analytics.impactPPF, 2, true)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-950">Meta: {fmtCOP(config.targetPPF)}</span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                    {fmtDec(analytics.cumAPF, 2)}
-                  </div>
-                  <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
-                    {analytics.cumTicketsCutoff > 0 && analytics.cumUnitsCutoff !== 0 ? (
-                      <span className={getSignedTextColor(analytics.impactAPF)}>
-                        {analytics.impactAPF < 0 ? '▼ ' : '▲ '}
-                        {fmtMillions(analytics.impactAPF, 2, true)}
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País:{' '}
+                        <strong className="text-slate-700">
+                          {nat.cumTicketsCutoff > 0 ? fmtThousandsK(nat.cumPPF) : '-'}
+                        </strong>
                       </span>
-                    ) : (
-                      <span className="text-slate-950">Meta: {fmtDec(config.targetAPF, 2)}</span>
-                    )}
-                  </div>
+                      {analytics.cumTicketsCutoff > 0 && nat.cumPPF > 0 && (
+                        <span
+                          className={`font-extrabold shrink-0 ${getDiffColorClass(
+                            ((analytics.cumPPF - nat.cumPPF) / nat.cumPPF) * 100
+                          )}`}
+                        >
+                          {formatSignedDiff(
+                            ((analytics.cumPPF - nat.cumPPF) / nat.cumPPF) * 100,
+                            '%',
+                            1
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    PPF (TICKET PROM.)
-                  </div>
-                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                    {analytics.cumTicketsCutoff > 0 ? fmtCOP(analytics.cumPPF) : '-'}
-                  </div>
-                  <div className="text-[11px] sm:text-xs mt-1 font-semibold truncate">
-                    {analytics.cumTicketsCutoff > 0 && analytics.cumSalesCutoff !== 0 ? (
-                      <span className={getSignedTextColor(analytics.impactPPF)}>
-                        {analytics.impactPPF < 0 ? '▼ ' : '▲ '}
-                        {fmtMillions(analytics.impactPPF, 2, true)}
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      PPA (PRECIO/ART.)
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                      {analytics.cumUnitsCutoff > 0 ? fmtCOP(analytics.cumPPA) : '-'}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                      Meta:{' '}
+                      <span className="font-bold text-slate-950">
+                        {fmtThousandsK(analytics.ppaTarget)}
                       </span>
-                    ) : (
-                      <span className="text-slate-950">Meta: {fmtCOP(config.targetPPF)}</span>
-                    )}
+                    </div>
                   </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País:{' '}
+                        <strong className="text-slate-700">
+                          {nat.cumUnitsCutoff > 0 ? fmtThousandsK(nat.cumPPA) : '-'}
+                        </strong>
+                      </span>
+                      {analytics.cumUnitsCutoff > 0 && nat.cumPPA > 0 && (
+                        <span
+                          className={`font-extrabold shrink-0 ${getDiffColorClass(
+                            ((analytics.cumPPA - nat.cumPPA) / nat.cumPPA) * 100
+                          )}`}
+                        >
+                          {formatSignedDiff(
+                            ((analytics.cumPPA - nat.cumPPA) / nat.cumPPA) * 100,
+                            '%',
+                            1
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    PPA (PRECIO/ART.)
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      TRÁFICO RANGO
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                      {analytics.cumTrafficCutoff > 0
+                        ? fmtInt(analytics.cumTrafficCutoff, true)
+                        : '0'}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
+                      Entradas cargadas
+                    </div>
                   </div>
-                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                    {analytics.cumUnitsCutoff > 0 ? fmtCOP(analytics.cumPPA) : '-'}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                    Meta:{' '}
-                    <span className="font-bold text-slate-950">
-                      {fmtThousandsK(analytics.ppaTarget)}
-                    </span>
-                  </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País:{' '}
+                        <strong className="text-slate-700">
+                          {fmtInt(nat.cumTrafficCutoff, true)}
+                        </strong>
+                      </span>
+                      {nat.cumTrafficCutoff > 0 && (
+                        <span className="font-bold text-slate-600 shrink-0">
+                          {fmtPct((analytics.cumTrafficCutoff / nat.cumTrafficCutoff) * 100, 1)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    TRÁFICO RANGO
+                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                      FACTURAS RANGO
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
+                      {fmtInt(analytics.cumTicketsCutoff, true)}
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
+                      Unds:{' '}
+                      <span className="font-bold text-slate-950">
+                        {fmtInt(analytics.cumUnitsCutoff, true)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                    {analytics.cumTrafficCutoff > 0
-                      ? fmtInt(analytics.cumTrafficCutoff, true)
-                      : '0'}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium truncate">
-                    Entradas cargadas
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-xl p-3 sm:p-3.5 border border-slate-200 shadow-xs">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
-                    FACTURAS RANGO
-                  </div>
-                  <div className="text-lg sm:text-2xl font-black text-slate-950 mt-1">
-                    {fmtInt(analytics.cumTicketsCutoff, true)}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-950 mt-1 font-medium">
-                    Unds:{' '}
-                    <span className="font-bold text-slate-950">
-                      {fmtInt(analytics.cumUnitsCutoff, true)}
-                    </span>
-                  </div>
+                  {showCountryRef && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">
+                        País:{' '}
+                        <strong className="text-slate-700">
+                          {fmtInt(nat.cumTicketsCutoff, true)}
+                        </strong>
+                      </span>
+                      {nat.cumTicketsCutoff > 0 && (
+                        <span className="font-bold text-slate-600 shrink-0">
+                          {fmtPct((analytics.cumTicketsCutoff / nat.cumTicketsCutoff) * 100, 1)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
+
+            {/* RESUMEN DINÁMICO POR CANAL (SOLO MUESTRA LOS CANALES PRESENTES EN EL FILTRO ACTIVO) */}
+            {channelsList.length > 0 && (
+              <div data-export-card="1" className="space-y-2.5">
+                <div className="bg-slate-200/80 text-[#0F172A] px-3.5 sm:px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border border-slate-300 flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="truncate">
+                      RESUMEN POR CANAL · {activeScopeLabel} ({channelsList.map((c) => c.canal).join(' · ')})
+                    </span>
+                    {canalFilter !== 'ALL' && (
+                      <button
+                        type="button"
+                        data-export-ignore="1"
+                        onClick={() => setCanalFilter('ALL')}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-[#0284C7] border border-sky-300 hover:bg-sky-50 normal-case tracking-normal cursor-pointer"
+                      >
+                        Ver todos los canales
+                      </button>
+                    )}
+                  </div>
+                  <ExportImageButton
+                    filename={`resumen-canal-${activeScopeLabel}`}
+                    variant="light"
+                  />
+                </div>
+
+                <div className={`grid gap-2.5 sm:gap-3 ${channelGridClass}`}>
+                  {channelsList.map((ch) => {
+                    const natCh = showCountryRef ? nationalChannelByCode[ch.canal] : null;
+                    const isActiveCanal = canalFilter === ch.canal;
+                    return (
+                      <div
+                        key={ch.canal}
+                        onClick={() =>
+                          setCanalFilter(isActiveCanal ? 'ALL' : ch.canal)
+                        }
+                        title={
+                          isActiveCanal
+                            ? 'Clic para quitar filtro de canal'
+                            : `Clic para filtrar solo canal ${ch.canal}`
+                        }
+                        className={`bg-white rounded-xl p-3.5 border shadow-xs transition-all cursor-pointer flex flex-col justify-between ${
+                          isActiveCanal
+                            ? 'border-[#0284C7] ring-2 ring-[#0284C7]/25'
+                            : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'
+                        }`}
+                      >
+                        <div>
+                          {/* Cabecera canal */}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-black border shrink-0 ${getChannelBadgeStyle(
+                                  ch.canal
+                                )}`}
+                              >
+                                {ch.canal}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-xs font-extrabold text-slate-950 truncate">
+                                  {ch.label}
+                                </div>
+                                <div className="text-[10px] text-slate-500 font-semibold">
+                                  {ch.storesCount}{' '}
+                                  {ch.storesCount === 1 ? 'tienda' : 'tiendas'} · Part.{' '}
+                                  <strong className="text-slate-700">
+                                    {fmtPct(ch.share, 1)}
+                                  </strong>
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-xs font-black shrink-0 ${
+                                ch.compliance >= 100
+                                  ? 'bg-emerald-50 text-[#059669] border border-emerald-200'
+                                  : ch.compliance >= 90
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  : 'bg-rose-50 text-[#E11D48] border border-rose-200'
+                              }`}
+                            >
+                              {fmtPct(ch.compliance, 1)}
+                            </span>
+                          </div>
+
+                          {/* Venta vs Ppto + Deuda + YoY */}
+                          <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                            <div>
+                              <div
+                                className={`text-lg sm:text-xl font-black ${
+                                  ch.sales < 0 ? 'text-[#E11D48]' : 'text-slate-950'
+                                }`}
+                              >
+                                {fmtMillions(ch.sales, 1)}
+                              </div>
+                              <div className="text-[11px] text-slate-600 font-medium">
+                                Ppto:{' '}
+                                <strong className="text-slate-800">
+                                  {fmtMillions(ch.ppto, 1)}
+                                </strong>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div
+                                className={`text-xs font-extrabold ${getSignedTextColor(
+                                  ch.debt
+                                )}`}
+                              >
+                                {fmtMillions(ch.debt, 1, true)}
+                              </div>
+                              <div className="text-[10.5px] font-bold mt-0.5">
+                                {ch.isAllNewStores ? (
+                                  <span className="text-[#0284C7]">Tienda nueva</span>
+                                ) : ch.varSalesYoY !== null ? (
+                                  <span className={getSignedTextColor(ch.varSalesYoY)}>
+                                    YoY {ch.varSalesYoY >= 0 ? '+' : ''}
+                                    {fmtPct(ch.varSalesYoY, 1)}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">YoY N/A</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Micro KPIs del canal */}
+                          <div className="mt-2.5 pt-2 border-t border-slate-100 grid grid-cols-4 gap-1.5 text-[10.5px]">
+                            <div>
+                              <span className="text-slate-400 block text-[9.5px] font-bold uppercase">
+                                Conv.
+                              </span>
+                              <span className="font-extrabold text-slate-900">
+                                {ch.conversion !== null ? fmtPct(ch.conversion, 1) : 'N/A'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block text-[9.5px] font-bold uppercase">
+                                APF
+                              </span>
+                              <span className="font-extrabold text-slate-900">
+                                {fmtDec(ch.apf, 2)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block text-[9.5px] font-bold uppercase">
+                                PPF
+                              </span>
+                              <span className="font-extrabold text-slate-900">
+                                {ch.tickets > 0 ? fmtThousandsK(ch.ppf) : '-'}
+                              </span>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-slate-400 block text-[9.5px] font-bold uppercase">
+                                V. Perd.
+                              </span>
+                              <span
+                                className={`font-extrabold ${getSignedTextColor(
+                                  ch.impactNet
+                                )}`}
+                              >
+                                {fmtMillions(ch.impactNet, 1, true)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Comparativo sutil contra el mismo canal a nivel País cuando hay filtro */}
+                        {natCh && (
+                          <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                            <span className="truncate">
+                              País {ch.canal}:{' '}
+                              <strong className="text-slate-700">
+                                {fmtPct(natCh.compliance, 1)}
+                              </strong>
+                              {natCh.conversion !== null
+                                ? ` · Conv. ${fmtPct(natCh.conversion, 1)}`
+                                : ''}
+                              {` · APF ${fmtDec(natCh.apf, 2)}`}
+                            </span>
+                            <span
+                              className={`font-extrabold shrink-0 ${getDiffColorClass(
+                                ch.compliance - natCh.compliance
+                              )}`}
+                            >
+                              {formatSignedDiff(ch.compliance - natCh.compliance, ' pp', 1)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* EVOLUCIÓN DIARIA: CURVA SUAVE CON BOTÓN VER AVANCE */}
             <div className="space-y-2.5 sm:space-y-3">
