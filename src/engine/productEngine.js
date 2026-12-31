@@ -1907,3 +1907,185 @@ export function buildProductAreaEmail({
     whatsappText: waLines.join('\n'),
   };
 }
+
+/**
+ * Analítica independiente por Referencia (para el filtro y visual al final de Análisis de Producto).
+ * Respeta el alcance de tiendas/género/línea activo sin alterar ni distorsionar los KPIs superiores.
+ */
+export function computeReferenceBreakdown({
+  productStoresData = {},
+  filteredStores = [],
+  genderFilter = 'ALL',
+  lineFilter = ALL_FILTER,
+  tallaFilter = ALL_FILTER,
+  refFilter = ALL_FILTER,
+  onlySpecificRefs = true,
+  refSearch = '',
+}) {
+  const q = String(refSearch || '').trim().toLowerCase();
+
+  // 1) Recolectar universo de referencias disponibles dentro de las tiendas filtradas
+  const catalogRefMap = new Map();
+  const refBucketsMap = new Map(); // ref2 -> bucket
+  const perRefStoreMap = new Map(); // ref2 -> Map(storeId -> bucket)
+
+  filteredStores.forEach((st) => {
+    const tuples = productStoresData[st.id] || [];
+    for (let i = 0; i < tuples.length; i++) {
+      const t = tuples[i];
+      const gen = t[IDX_GEN] || 'U';
+      const lineaCode = String(t[IDX_LINEA] || '');
+      const ref2 = String(t[IDX_REF2] || lineaCode || '').trim();
+      const descLinea = String(t[IDX_DESC] || 'Sin Línea');
+      const talla = t[IDX_TALLA] ? String(t[IDX_TALLA]) : '';
+      if (!ref2) continue;
+
+      if (genderFilter !== 'ALL' && gen !== genderFilter) continue;
+      if (!matchesMultiFilter(lineFilter, descLinea)) continue;
+      if (isFilterActive(tallaFilter) && !matchesMultiFilter(tallaFilter, talla)) continue;
+
+      const basic = isBasicReference(lineaCode, ref2);
+
+      if (!catalogRefMap.has(ref2)) {
+        catalogRefMap.set(ref2, {
+          value: ref2,
+          ref2,
+          descLinea,
+          gender: gen,
+          genderLabel: getGenderLabel(gen),
+          isBasic: basic,
+          storesSet: new Set(),
+          sales: 0,
+        });
+      }
+      const catEntry = catalogRefMap.get(ref2);
+      catEntry.storesSet.add(st.id);
+      catEntry.sales += Number(t[IDX_SALES]) || 0;
+
+      // Filtrado local de la sección de Referencia
+      if (onlySpecificRefs && !basic) continue;
+      if (!matchesMultiFilter(refFilter, ref2)) continue;
+      if (q) {
+        const hay = `${ref2} ${descLinea} ${getGenderLabel(gen)} ${talla}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+
+      if (!refBucketsMap.has(ref2)) {
+        refBucketsMap.set(
+          ref2,
+          createMetricBucket({
+            id: ref2,
+            ref2,
+            descLinea,
+            lineaCode,
+            gender: gen,
+            genderLabel: getGenderLabel(gen),
+            isBasic: basic,
+            storesSet: new Set(),
+            storesWithStockSet: new Set(),
+            storesShortageSet: new Set(),
+          })
+        );
+      }
+      const rb = refBucketsMap.get(ref2);
+      accumulateTupleIntoBucket(rb, t);
+      rb.storesSet.add(st.id);
+      const stk = Number(t[IDX_STOCK]) || 0;
+      const pol = Number(t[IDX_POLICY]) || 0;
+      if (stk > 0) rb.storesWithStockSet.add(st.id);
+      if (pol >= 4 && stk < pol * 0.92 && pol - Math.max(0, stk) >= 3) {
+        rb.storesShortageSet.add(st.id);
+      }
+
+      if (!perRefStoreMap.has(ref2)) perRefStoreMap.set(ref2, new Map());
+      const stMap = perRefStoreMap.get(ref2);
+      if (!stMap.has(st.id)) {
+        stMap.set(
+          st.id,
+          createMetricBucket({
+            storeId: st.id,
+            storeName: st.name,
+            cityName: st.cityName,
+            leaderShort: st.leaderShort,
+            climate: st.climate,
+            climateLabel: st.climateLabel,
+            climateShort: st.climateShort,
+            ref2,
+            descLinea,
+            genderLabel: getGenderLabel(gen),
+          })
+        );
+      }
+      accumulateTupleIntoBucket(stMap.get(st.id), t);
+    }
+  });
+
+  const allCatalogRefs = Array.from(catalogRefMap.values()).sort(
+    (a, b) => (b.isBasic ? 1 : 0) - (a.isBasic ? 1 : 0) || b.sales - a.sales
+  );
+  const specificCount = allCatalogRefs.filter((r) => r.isBasic).length;
+  const totalCatalogCount = allCatalogRefs.length;
+
+  const optionSource = onlySpecificRefs
+    ? allCatalogRefs.filter((r) => r.isBasic)
+    : allCatalogRefs;
+
+  const referenceOptions = optionSource.map((r) => ({
+    value: r.ref2,
+    label: r.ref2,
+    sublabel: `${r.descLinea} · ${r.genderLabel} · ${r.storesSet.size} tdas`,
+  }));
+
+  // Totales de las referencias filtradas
+  const totalsBucket = createMetricBucket({ label: 'Total Referencias' });
+  const rawRefs = Array.from(refBucketsMap.values());
+  let totalSalesAll = 0;
+  let totalStockAll = 0;
+  rawRefs.forEach((b) => {
+    totalSalesAll += b.sales;
+    totalStockAll += b.stock;
+    totalsBucket.ppto += b.ppto;
+    totalsBucket.sales += b.sales;
+    totalsBucket.salesLY += b.salesLY;
+    totalsBucket.marginSalesWeighted += b.marginSalesWeighted;
+    totalsBucket.marginSalesBase += b.marginSalesBase;
+    totalsBucket.marginLYSalesWeighted += b.marginLYSalesWeighted;
+    totalsBucket.marginLYSalesBase += b.marginLYSalesBase;
+    totalsBucket.pptoUnits += b.pptoUnits;
+    totalsBucket.units += b.units;
+    totalsBucket.unitsLY += b.unitsLY;
+    totalsBucket.policyStock += b.policyStock;
+    totalsBucket.stock += b.stock;
+    totalsBucket.rowsCount += b.rowsCount;
+  });
+
+  const totals = finalizeMetricBucket(totalsBucket, totalSalesAll, totalStockAll);
+
+  const references = rawRefs
+    .map((b) => ({
+      ...finalizeMetricBucket(b, totalSalesAll, totalStockAll),
+      storesCount: b.storesSet.size,
+      storesWithStockCount: b.storesWithStockSet.size,
+      storesShortageCount: b.storesShortageSet.size,
+    }))
+    .sort((a, b) => b.sales - a.sales || b.stock - a.stock);
+
+  // Si hay exactamente 1 referencia activa, entregar su detalle completo tienda por tienda
+  const focusedRef = references.length === 1 ? references[0] : null;
+  let focusedRefStores = [];
+  if (focusedRef && perRefStoreMap.has(focusedRef.ref2)) {
+    focusedRefStores = Array.from(perRefStoreMap.get(focusedRef.ref2).values())
+      .map((sb) => finalizeMetricBucket(sb, focusedRef.sales, focusedRef.stock))
+      .sort((a, b) => b.sales - a.sales || b.stock - a.stock);
+  }
+
+  return {
+    specificCount,
+    totalCatalogCount,
+    referenceOptions,
+    references,
+    totals,
+    focusedRef,
+    focusedRefStores,
+  };
+}
