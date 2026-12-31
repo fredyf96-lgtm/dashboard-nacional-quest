@@ -60,6 +60,7 @@ import MultiSelectFilter from '../common/MultiSelectFilter';
 import ExportImageButton from '../common/ExportImageButton';
 import ProductImportModal from './ProductImportModal';
 import ProductEmailModal from './ProductEmailModal';
+import ProductReferenceSection from './ProductReferenceSection';
 
 function ClimateBadge({ climate, compact = false }) {
   const info = CLIMATE_INFO[climate] || CLIMATE_INFO.TEMPLADO;
@@ -2443,6 +2444,17 @@ export default function ProductModule({
               </div>
             )}
           </div>
+
+          {/* FILTRO Y VISUAL INDEPENDIENTE POR REFERENCIA AL FINAL DE LA HOJA */}
+          <ProductReferenceSection
+            productStoresData={storesData}
+            filteredStores={analytics.filteredStores}
+            genderFilter={genderFilter}
+            lineFilter={lineFilter}
+            tallaFilter={tallaFilter}
+            scopeTitle={scopeMeta.title}
+            periodKey={periodKey}
+          />
         </>
       )}
     </div>

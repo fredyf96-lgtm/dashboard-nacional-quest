@@ -9,6 +9,7 @@ import {
   parseMarginPercent,
   computeProductAnalytics,
   buildProductAreaEmail,
+  computeReferenceBreakdown,
 } from '../engine/productEngine';
 import {
   buildProductFirestoreChunks,
@@ -235,6 +236,34 @@ describe('Analítica 360°, traslados y correos predeterminados al Área de Prod
     // Fórmula oficial de Tableau (Política = 3,00 meses): Melgar Stock 100 / Pol 144 * 3 = 2.08 meses
     const melgarStore = a.shortageSummaryByLine[0].stores.find((s) => s.storeId === 'FQ95');
     expect(melgarStore.monthsInv).toBeCloseTo((100 / 144) * 3, 2);
+  });
+
+  it('calcula filtro y desglose tienda por tienda por referencia específica sin alterar lo demás', () => {
+    const refTsv = [
+      'C.O.\tGenero.\tLINEA QST\tReferencia 2\tDesc. Linea\tPpto\tVenta año actual\tPolitica Stock\tStock\tUnd año actual',
+      'Q031 - Cali - Centro 1\tHombre\t110\tQUE110BA0013\tJean\t12000000\t10000000\t100\t40\t80',
+      '\t\t123\t123\tBuzo\t5000000\t4000000\t50\t60\t30',
+      'Q001 - Bogota - Centro Mayor\tHombre\t110\tQUE110BA0013\tJean\t15000000\t14000000\t120\t110\t100',
+    ].join('\n');
+
+    const p = parseProductReportFromText(refTsv, MOCK_STORES);
+    const base = computeProductAnalytics({
+      productStoresData: p.storesData,
+      catalogStores: MOCK_STORES,
+    });
+
+    const onlySpecific = computeReferenceBreakdown({
+      productStoresData: p.storesData,
+      filteredStores: base.filteredStores,
+      onlySpecificRefs: true,
+    });
+    expect(onlySpecific.specificCount).toBe(1);
+    expect(onlySpecific.totalCatalogCount).toBe(2);
+    expect(onlySpecific.references).toHaveLength(1);
+    expect(onlySpecific.focusedRef?.ref2).toBe('QUE110BA0013');
+    expect(onlySpecific.focusedRefStores).toHaveLength(2);
+    expect(onlySpecific.totals.units).toBe(180);
+    expect(onlySpecific.totals.stock).toBe(150);
   });
 
   it('empaqueta y reconstruye bloques JSON para Firestore sin arreglos anidados', () => {
