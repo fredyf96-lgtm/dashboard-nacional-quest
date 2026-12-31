@@ -886,6 +886,80 @@ export function computeDashboardAnalytics({
       }))
       .sort((a, b) => b.ppto - a.ppto);
 
+    // Resumen dinámico por Canal (solo muestra los canales presentes en el alcance filtrado)
+    const CANAL_DISPLAY_NAMES = {
+      Q: 'Quest Propias',
+      FQ: 'Franquicias Quest',
+      QST: 'QST Propias',
+      FT: 'Franquicias QST',
+    };
+
+    const channelsMap = {};
+    storesList.forEach((st) => {
+      const c = String(st.canal || 'Q').toUpperCase();
+      if (!channelsMap[c]) {
+        channelsMap[c] = {
+          canal: c,
+          label: CANAL_DISPLAY_NAMES[c] || `Canal ${c}`,
+          cia: st.cia || (c === 'FQ' || c === 'FT' ? 2 : 1),
+          storesCount: 0,
+          storesWithSales: 0,
+          comparableStoresCount: 0,
+          newStoresCount: 0,
+          newStoresSales: 0,
+          ppto: 0,
+          sales: 0,
+          comparableSales: 0,
+          salesLY: 0,
+          units: 0,
+          tickets: 0,
+          traffic: 0,
+          sTickets: 0,
+          sTraffic: 0,
+          impactNet: 0,
+        };
+      }
+      const b = channelsMap[c];
+      b.storesCount += 1;
+      if (st.sales !== 0) b.storesWithSales += 1;
+      b.ppto += Number(st.ppto) || 0;
+      b.sales += Number(st.sales) || 0;
+      b.salesLY += Number(st.salesLY) || 0;
+      if (st.salesLY > 0) {
+        b.comparableStoresCount += 1;
+        b.comparableSales += Number(st.sales) || 0;
+      } else if (st.sales !== 0) {
+        b.newStoresCount += 1;
+        b.newStoresSales += Number(st.sales) || 0;
+      }
+      b.units += Number(st.units) || 0;
+      b.tickets += Number(st.tickets) || 0;
+      b.traffic += Number(st.traffic) || 0;
+      b.sTickets += Number(st.sTickets) || 0;
+      b.sTraffic += Number(st.sTraffic) || 0;
+      b.impactNet += Number(st.impactNet) || 0;
+    });
+
+    const channelsSummary = Object.values(channelsMap)
+      .map((b) => ({
+        ...b,
+        pptoM: Number((b.ppto / 1_000_000).toFixed(1)),
+        salesM: Number((b.sales / 1_000_000).toFixed(1)),
+        compliance: b.ppto > 0 ? (b.sales / b.ppto) * 100 : 0,
+        debt: b.sales - b.ppto,
+        varSalesYoY:
+          b.salesLY > 0 ? ((b.comparableSales - b.salesLY) / b.salesLY) * 100 : null,
+        isAllNewStores: b.salesLY <= 0 && b.newStoresCount > 0,
+        conversion: b.sTraffic > 0 ? (b.sTickets / b.sTraffic) * 100 : null,
+        apf: b.tickets > 0 ? b.units / b.tickets : 0,
+        ppf: b.tickets > 0 ? b.sales / b.tickets : 0,
+        ppa: b.units > 0 ? b.sales / b.units : 0,
+        share:
+          totalScopeSalesCutoff > 0 ? (b.sales / totalScopeSalesCutoff) * 100 : 0,
+        pptoShare: cumPptoCutoff > 0 ? (b.ppto / cumPptoCutoff) * 100 : 0,
+      }))
+      .sort((a, b) => b.sales - a.sales || b.ppto - a.ppto);
+
     const storesWithSales = storesList.filter((s) => s.sales !== 0);
     const bestSalesStore =
       storesWithSales.length > 0
@@ -992,6 +1066,7 @@ export function computeDashboardAnalytics({
       allStoresMetrics,
       storesList,
       leadersSummary,
+      channelsSummary,
       storesWithSales,
       bestSalesStore,
       bestCompStore,

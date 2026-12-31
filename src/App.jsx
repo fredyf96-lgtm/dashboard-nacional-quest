@@ -1569,6 +1569,38 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     ]
   );
 
+  const isScopeFiltered =
+    isFilterActive(leaderFilter) ||
+    canalFilter !== 'ALL' ||
+    isFilterActive(storeFilter);
+
+  // Referencia País (Nacional) para el mismo rango de fechas y activaciones, solo calculada cuando hay filtro de alcance
+  const nationalAnalytics = useMemo(() => {
+    if (!isScopeFiltered) return null;
+    return computeDashboardAnalytics({
+      records,
+      config,
+      eventsMap,
+      effectiveStartDay,
+      effectiveCutoffDay,
+      storeFilter: ALL_FILTER,
+      activationFilter,
+      visibleStores: activeCatalogStores,
+      activeCatalogStores,
+      daysCount,
+    });
+  }, [
+    isScopeFiltered,
+    records,
+    config,
+    eventsMap,
+    effectiveStartDay,
+    effectiveCutoffDay,
+    activationFilter,
+    activeCatalogStores,
+    daysCount,
+  ]);
+
   // Agrupamos por Líder cuando hay más de 1 líder activo y no estamos enfocando un grupo pequeño de tiendas puntuales
   const isGroupedByLeader =
     analytics.leadersSummary.length > 1 &&
@@ -2217,6 +2249,8 @@ function DashboardWorkspace({ viewerEmail, onChangeViewerEmail }) {
     handleQuickSave,
     handleManualSyncClick,
     hasAnyScopeFilter,
+    isScopeFiltered,
+    nationalAnalytics,
     dailyAreaSalesData,
     dailyTrendData,
     salesReplay,
